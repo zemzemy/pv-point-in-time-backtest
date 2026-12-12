@@ -89,7 +89,7 @@ Found in a second review pass before publishing (it found no leakage in the repo
 | Reverted file | A, B, A: the third copy shared a batch id with the first, so it was ignored incrementally and duplicated on a rebuild. | Batch id includes the fetch stamp. |
 | Yen total not repeatable | The price-weighted total moved by 0.000008 yen in 5.8 billion between runs (float sum order). | Whole yen per slot, summed as integers. |
 | Transient errors became holes | Any non-200 for a run older than 48 h was recorded as "provider missing" for good. | Only 400 and 404 are. |
-| Claims stronger than code | The README said every real row was audited, and the DAG comment mentioned an SLA; neither existed in code. | The audit now runs in every backtest; the comment says what the timeouts do and do not do. |
+| Docs ahead of the code | The README described a per-row audit and a DAG comment mentioned an SLA before either existed in code. | The audit now runs in every backtest; the comment says what the timeouts do and do not do. |
 
 ## Data sources
 
