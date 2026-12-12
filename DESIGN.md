@@ -16,7 +16,7 @@ Before building I wrote down the obvious way to do each part and looked for wher
 | Mask curtailed slots | Masking alone removes the sunniest slots from training and flatters every model in scoring. | Train on potential output (metered + curtailed). Report both the masked view and the potential view. |
 | Metrics by lead time and by hour of day | With one daily gate these are the same axis (lead = hour + 14). | Both columns are in the table. The second clock (intraday, lead 1 h) adds a second lead regime, not a lead-time curve. |
 | One installed-capacity figure | Capacity grew from 9,820 to 9,960 MW inside the data window. | A dated capacity table with sources; the latest value normalises, and this is stated. |
-| Derive availability from the fetch time | My first rules ("fetched within 24 h = live") back-dated late fetches. Tests caught it. | An explicit archive go-live time. Public before it and fetched in the initial download: modelled. Everything else: observed fetch time, including a later copy and an old item first fetched late. |
+| Derive availability from the fetch time | My first rules ("fetched within 24 h = live") back-dated late fetches. Tests caught it. | An explicit archive go-live time. Public before it and fetched in the initial download: modelled. Everything else: observed fetch time, including a later copy and an old item first fetched late, but never earlier than the modelled time, so history and live follow one rule. |
 | Treat the BigQuery sandbox like a normal project | The sandbox has no DML and expires partitions after 60 days. | No DML anywhere: append and truncate jobs only, which also makes append-only a property of the job type. A `sandbox` Terraform variable turns partitioning off there. |
 | A second SQL dialect for local runs | A second SQL dialect means a second copy of the time logic. | One set of SQL files in BigQuery dialect. DuckDB runs a sqlglot translation. Parity is tested row by row against live BigQuery. |
 | Assume two identical runs give identical numbers | Two identical runs disagreed by up to 66 MW: parallel float sums differ in the last bit, and row order was not fixed. | Ordered queries, integer (fixed-point) sums in the feature SQL, and a batch-id tie-break for copies published in the same second. Replayed features and forecasts are bit-identical, on both engines. |
@@ -28,7 +28,7 @@ Before building I wrote down the obvious way to do each part and looked for wher
 
 ## The `available_at` model
 
-Forecast runs: issue time + 4 h 30 min (3 h 30 min measured from the provider's metadata on 2026-12-12, plus a 1 h margin; erring late costs freshness, erring early is leakage). Actuals: slot end + 1 h (12 to 42 min observed). These apply only to data that was public before the archive went live. From then on the timestamp is the fetch time, and the modelled values can be checked against observed ones as they accumulate.
+Forecast runs: issue time + 4 h 30 min (3 h 30 min measured from the provider's metadata on 2026-12-12, plus a 1 h margin; erring late costs freshness, erring early is leakage). Actuals: slot end + 1 h (12 to 42 min observed). These apply only to data that was public before the archive went live. From then on a row counts from its fetch time or from the modelled time, whichever is later. The fetch time itself is kept, so the modelled values can be checked against observed ones as they accumulate. Changing the model is then a deliberate step: a new backtest and a retrain, not a side effect of how early a fetch happened to run.
 
 ## Split strategy
 

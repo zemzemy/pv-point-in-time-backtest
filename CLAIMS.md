@@ -34,7 +34,7 @@ Environments:
 | Second decision clock (stretch 4) | `p_clock = 'intraday'`, `reports/duckdb/intraday_walk_forward.*` | ran | parity test covers both clocks | tests |
 | As-of audit on every backtest run | `sql/checks/asof_audit.sql`, `backtest.asof_audit`: 0 of 10,176 feature rows newer than their decision, on each of the five reported runs | ran | ran | simulated data |
 | A source outage does not stop the run | `daily.fetch_latest`, `tests/test_ingest.py::test_a_source_that_is_down_does_not_stop_the_fetch` | unit test only | not run | unit test only |
-| Live collection with observed availability times | `pvpit collect --auto`, hourly from 2026-12-12 on my PC (Windows Task Scheduler, ends 19 December). First rows: forecast run 2026-12-12 00:00 UTC stamped `observed` at its fetch time; outcome of every pass in `data/collect_log.jsonl` | running | not fed (local only) | unit tests |
+| Live collection with observed availability times | `pvpit collect --auto`, hourly from 2026-12-12 on my PC (Windows Task Scheduler, ends 19 December). First rows: forecast run 2026-12-12 00:00 UTC stamped `observed` at its fetch time (later than the modelled time, so the fetch counts); outcome of every pass in `data/collect_log.jsonl` | running | not fed (local only) | unit tests |
 | Zero secrets | gitleaks 8.30.1 over the full history: no leaks found | ran before every push | n/a | ran |
 | README numbers match the reports | `scripts/render_results.py --check` | ran | n/a | ran |
 
@@ -54,7 +54,7 @@ Where I built something different from the obvious approach, and why. The short 
 6. **Curtailment.** Training target is potential output; evaluation reports the masked (metered) view and the potential view. Masking alone is a selection bias toward cloudy slots.
 7. **Lead time versus hour of day.** Identical axis for a single gate; the table shows both. The intraday clock adds a second regime (lead 1 h for every slot), not a lead-time curve.
 8. **Capacity.** A dated table (2024-03 8,530 MW, 2025-03 9,330 MW, 2026-03 9,820 MW, 2026-10 9,960 MW) from the operator's connection-status page; the latest value normalises. AC/DC basis unverified.
-9. **Availability stamping.** An explicit go-live time replaced heuristics. A modelled time is allowed only for data public before go-live *and* fetched in the initial download (a three-hour window; the real download ran 04:52 to 06:15 UTC). A later copy of anything, or an old item first fetched after that window, gets its own fetch time. Each rule exists because a test or the review found a leak without it (below).
+9. **Availability stamping.** An explicit go-live time replaced heuristics. A modelled time is allowed only for data public before go-live *and* fetched in the initial download (a three-hour window; the real download ran 04:52 to 06:15 UTC). A later copy of anything, or an old item first fetched after that window, gets its own fetch time. No live row counts from earlier than the modelled time (`observed_floored`), so history and live gates follow one rule; `fetched_at` keeps the observation. Each rule exists because a test or the review found a leak without it (below).
 10. **No DML.** Works in the sandbox and makes "append-only" something the job type enforces.
 11. **`WRITE_TRUNCATE_DATA`, not `WRITE_TRUNCATE`.** The first BigQuery run showed that plain truncate replaces the table definition with the query's schema, dropping column descriptions and REQUIRED modes and leaving Terraform with drift. A BigQuery test now pins this.
 12. **Sandbox variable in Terraform.** The sandbox forces 60-day expiry on tables and partitions. Datasets declare it (otherwise every plan shows drift) and partitioning is off there, because a partition would expire 60 days after its own date and delete backtest history.
@@ -77,7 +77,7 @@ Where I built something different from the obvious approach, and why. The short 
 | The same test and `test_training_set_only_contains_labels_published_by_the_cutoff` | "Fetched within 24 h of the event = live, else modelled" back-dated late live fetches of actuals and broke the label embargo. | Explicit `live_since` in `ref.availability_model`. |
 | `test_challenger_is_scored_on_exactly_the_champions_slices` | Two identical backtests differed by up to 66 MW in a forecast. Parallel `AVG()` over floats differs in the last bit between runs, and unordered rows changed LightGBM's row sampling. | `ORDER BY` in `sql/queries`, integer sums in `sql/tvf/asof_features.sql`. Replays are bit-identical. |
 | `test_every_query_returns_the_same_rows_on_both_engines` | `COUNTIF` over an empty group returns 0 on BigQuery and NULL on DuckDB. | `COALESCE` in the completeness grid. |
-| First CI run of the DAG | `airflow dags test` finished "successful" with zero tasks because the replayed date was before `start_date`. The smoke test asserts on the warehouse, so it failed. | `start_date` set to the first day the archive covers. |
+| First CI run of the DAG, in the private repository this was developed in (the fix is commit `d509758` here) | `airflow dags test` finished "successful" with zero tasks because the replayed date was before `start_date`. The smoke test asserts on the warehouse, so it failed. | `start_date` set to the first day the archive covers. |
 
 Found in a second review pass before publishing (it found no leakage in the reported numbers; all of these were latent on the real archive):
 
@@ -90,6 +90,12 @@ Found in a second review pass before publishing (it found no leakage in the repo
 | Yen total not repeatable | The price-weighted total moved by 0.000008 yen in 5.8 billion between runs (float sum order). | Whole yen per slot, summed as integers. |
 | Transient errors became holes | Any non-200 for a run older than 48 h was recorded as "provider missing" for good. | Only 400 and 404 are. |
 | Docs ahead of the code | The README described a per-row audit and a DAG comment mentioned an SLA before either existed in code. | The audit now runs in every backtest; the comment says what the timeouts do and do not do. |
+
+Found in a review after publishing:
+
+| Finding | Defect | Fix |
+|:--|:--|:--|
+| History and live stamped by different rules | A backfilled forecast run counts from issue time + 4 h 30 min, a live one counted from its fetch. A fetch can beat the model (the provider publishes about 3 h 30 min after issue; an actual appears 12 to 42 min after its slot), so a live gate could have served the 21 UTC run and one more actual slot than any training row had: lead times the model never saw. Not triggered at a day-ahead gate on the real archive: the hourly collector cannot fetch the 21 UTC run before 10:20 JST. | The modelled time is the earliest any row can count; a later fetch counts from the fetch. `tests/test_availability_floor.py` compares a live and a backfilled copy of the same inputs. 16 rows of actuals collected on 12 December before the fix keep stamps up to 40 minutes earlier than the rule, because a stamp is never rewritten. |
 
 ## Data sources
 

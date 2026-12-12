@@ -2,9 +2,9 @@
 
 Point-in-time replay and backtest for day-ahead solar generation forecasts in the Tohoku area of Japan.
 
-I'm an MLOps engineer who builds point-in-time replay and release systems for production AI. I spent eleven years at a weather company working closely with forecasters and ML engineers. BigQuery and Terraform are standard tools where I work, and our pipelines follow the same model as Airflow. This project puts my own hands on that exact stack (Airflow DAGs, BigQuery SQL, Terraform on GCP, MLflow) and on training a forecasting model, applied to a problem I want to work on: renewable generation forecasting for the Japanese day-ahead market.
+I'm an MLOps engineer. In my current job I own the production lifecycle of five LLM agents as the only engineer: point-in-time replay and backtests, shadow rollouts with measured exit bars, release pipelines, monitoring, rollback and cost, on AWS and Google Cloud. Before that I spent ten years at a weather company turning weather forecasts into decisions for ships and airlines. This project applies the same replay discipline to a forecasting model and puts my own hands on Airflow, BigQuery, Terraform and MLflow, on a problem I want to work on: renewable generation forecasting for the Japanese day-ahead market.
 
-**This is a personal project built in December 2026. It is not a production system.** It uses public data only. Every number below was produced by the code in this repository; [CLAIMS.md](CLAIMS.md) says what ran where and what did not run.
+**This is a personal project built in December 2026. It is not a production system.** I built it in one day with AI coding agents; [How this was built](#how-this-was-built) says what I set, what I checked and what review caught. It uses public data only. Every number below was produced by the code in this repository; [CLAIMS.md](CLAIMS.md) says what ran where and what did not run.
 
 ## The problem
 
@@ -81,8 +81,8 @@ Rows are appended to `raw.*` and never updated. No SQL file in the project conta
 That time is set once, in SQL, at ingest ([sql/ingest](sql/ingest)):
 
 - Data that was already public before this archive started collecting (2026-12-12 04:00 UTC), and was downloaded in the initial backfill that day, gets a **modelled** time: run issue time plus 4 h 30 min for forecasts (3 h 30 min measured at the provider, plus a 1 h margin), slot end plus 1 h for actuals (12 to 42 min observed).
-- Data collected since then gets the **observed** fetch time.
-- A later copy of something already held, or an old item first downloaded after the backfill, always gets its own fetch time, so a late download can never be back-dated.
+- Data collected since then counts from the **observed** fetch time, but never from earlier than the modelled time. A live fetch can beat the modelled lag. If it counted, a live gate could use a forecast run that the backfilled history never uses, and the model would get lead times it was not trained on. The observed fetch time stays in `fetched_at`, as the evidence for tuning the model later.
+- A later copy of something already held, or an old item first downloaded after the backfill, counts from its own fetch time under the same rule, so a late download can never be back-dated.
 
 ### 3. Validation and quarantine
 
@@ -155,7 +155,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 ## Leakage tests
 
-`make test` runs 77 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 80 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|
@@ -167,6 +167,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 | `test_training_set_only_contains_labels_published_by_the_cutoff` | The training set cannot contain a label published after the first gate of the test fold. |
 | `test_features_for_a_past_gate_do_not_change_when_newer_data_arrives` | Replay parity: features for an old gate are identical before and after later data, revisions and re-downloads are loaded. |
 | `test_labels_are_bitemporal` | A revised actual changes the label only for cutoffs after the revision was published. |
+| `test_live_and_backfilled_archives_give_the_same_features` | The same runs and actuals, once collected live as early as they can arrive and once backfilled, give identical features. A live gate cannot serve a forecast run that the training history never used. |
 | `test_first_copy_fetched_after_the_backfill_is_not_back_dated` | An old slot or run first downloaded days later is known from its download time, not from a modelled earlier time. |
 | `test_two_copies_published_at_the_same_instant_resolve_the_same_way_every_time` | Two files landed in the same second cannot make a replay pick differently. |
 | `test_the_asof_audit_counts_every_row_and_finds_nothing` | The per-run audit of `feature_asof_max` works on both clocks. |
@@ -177,6 +178,8 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 Writing these tests found three real defects in my own first version, all fixed: a late re-download of an old run was back-dated to its issue time; a "fetched within 24 hours means live" rule back-dated late live fetches; and two identical backtests disagreed by up to 66 MW because parallel float sums differ in the last bit.
 
 Before publishing I ran a second review pass over the time logic. It found no leakage in the reported numbers, and four more defects, each now fixed with a test: an old item first downloaded after the backfill would have been back-dated; two copies with the same publication second had no tie-break; a file that reverts to earlier content was mishandled; and a failed task skipped the fallback forecast. Re-running everything after the fixes gave the same slices and the same metrics. [CLAIMS.md](CLAIMS.md) has the details.
+
+A review after publishing found one more. Backfilled rows were stamped by the model and live rows by their fetch time, so the two could disagree about which forecast run makes the gate. Both now follow one rule, pinned by the parity test above.
 
 ## Results
 
@@ -239,7 +242,7 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 ## Limitations
 
 - **Short history.** True as-issued forecast runs for this model exist only from 2026-05-12. Training covers late spring to autumn; the test window is 17 October to 11 December. There is no full seasonal cycle and no snow season in training.
-- **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times: `pvpit collect` has run hourly on my PC since 12 December 2026 (new forecast runs and the same-day actuals every hour, everything else once a day), so the first observed rows exist, but far too few to check the model against yet.
+- **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times: `pvpit collect` has run hourly on my PC since 12 December 2026 (new forecast runs and the same-day actuals every hour, everything else once a day), so the first observed rows exist, but far too few to check the model against yet. Until it is checked, the modelled time is also the earliest a live row can count, so history and live gates see forecast runs on the same schedule. The cost is freshness: a run that really arrives before its modelled time waits for it.
 - **Actuals are preliminary values as of the download.** The operator's earlier revisions cannot be recovered. For the backfilled period the replay reproduces *timing*, not the revision state on the day.
 - **Area total only.** No plant data, so no outage masking. "Potential" output relies on the operator's published curtailment estimate. On 10 and 11 November 2026 the source reported a flat 17 MW through the night; it is kept as published.
 - **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified. Adding a newer figure changes the normalisation and the model's target scaling, so a replay is exact only for a fixed capacity table.
@@ -265,6 +268,24 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 **Deadline fallback chain.** Fresh model run → model on the previous forecast run if it is recent enough → persistence → climatology → zero. Every forecast row already records which rung served it (`served_by`). In production each non-model rung raises an alert, the DAG has an SLA ahead of the gate, and a fallback forecast is computed early so there is always something ready to submit.
 
 **Platform.** Managed Airflow, a GCS landing zone with object versioning, partitioned tables (off here because the free sandbox expires partitions after 60 days), Terraform applied from CI through keyless OIDC, contracts on the source file formats, and a longer live collection period so availability times are observed, not modelled.
+
+## How this was built
+
+I built this in one day, 12 December 2026, with AI coding agents (Claude Code), which is how I work in my job. I set the design constraints, ran everything on real data and reviewed the result. The agents wrote most of the code and the first draft of these documents.
+
+What I held fixed:
+
+- One as-of rule, in SQL, used by training, backtest and serving, with a test that fails if a second copy appears.
+- An append-only archive that records when each value became known.
+- Public data only.
+- Every number in this README comes from the code, and CI checks it against the report files.
+
+What review caught, each fixed with a test ([CLAIMS.md](CLAIMS.md) has the full list):
+
+- Before publishing: a late re-download that was back-dated, a label embargo that a fetch-time heuristic broke, two identical backtests that disagreed by up to 66 MW, and a failed task that left the day without a forecast.
+- After publishing: history and live operation stamped availability by different rules, so a live gate could have served a forecast run that no training row used.
+
+About the commit history: I worked locally and recorded the first version as eleven commits at once, so they share a timestamp. The first CI runs, including one that failed, are in the private repository I developed in. This public repository is a clean copy made the same day, because the working one held personal notes.
 
 ## Repository map
 
