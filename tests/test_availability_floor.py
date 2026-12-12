@@ -74,3 +74,37 @@ def test_live_and_backfilled_archives_give_the_same_features(engine: Engine) -> 
         pd.testing.assert_frame_equal(features(engine, DELIVERY), features(backfilled, DELIVERY))
     finally:
         backfilled.con.close()
+
+
+def test_second_copy_fetched_before_the_modelled_time_waits_too_and_then_wins(engine: Engine) -> None:
+    plant_nwp_run(engine, RUN_18, fetched_at=jst(2026, 6, 9, 7, 30), ghi=111.0)
+    plant_nwp_run(engine, RUN_21, fetched_at=jst(2026, 6, 9, 9, 35), ghi=222.0)
+    # The provider reprocessed the run; the new copy was fetched at 09:50, still before the gate.
+    plant_nwp_run(engine, RUN_21, fetched_at=jst(2026, 6, 9, 9, 50), ghi=333.0, tag="reprocessed")
+    settle(engine)
+    day_ahead = features(engine, DELIVERY)
+    assert set(day_ahead["ghi_mean"].dropna()) == {111.0}, "a re-fetch counted before the first copy of its run did"
+    # Both copies count from 10:30. Only the later fetch can ever be the answer, so it alone is kept.
+    kept = engine.query(
+        "SELECT DISTINCT value FROM core.nwp_forecast WHERE variable = 'shortwave_radiation' AND value != 111.0"
+    )
+    assert list(kept["value"]) == [333.0]
+    intraday = features(engine, DELIVERY, clock="intraday")
+    assert (intraday[intraday["slot_index"].between(12, 24)]["ghi_mean"] == 333.0).all()
+
+
+def test_two_copies_of_a_slot_inside_the_modelled_lag_resolve_to_the_later_fetch(engine: Engine) -> None:
+    plant_nwp_run(engine, RUN_18, fetched_at=jst(2026, 6, 9, 7, 30))
+    at_the_gate = jst(2026, 6, 9, 8, 30)  # ends 09:00, counts from 10:00
+    plant_actuals(engine, [(at_the_gate, 3000.0)], fetched_at=jst(2026, 6, 9, 9, 15))
+    plant_actuals(engine, [(at_the_gate, 3100.0)], fetched_at=jst(2026, 6, 9, 9, 45))
+    after_the_gate = jst(2026, 6, 9, 9, 0)  # ends 09:30, counts from 10:30
+    plant_actuals(engine, [(after_the_gate, 5000.0)], fetched_at=jst(2026, 6, 9, 9, 40))
+    plant_actuals(engine, [(after_the_gate, 5100.0)], fetched_at=jst(2026, 6, 9, 9, 55))
+    settle(engine)
+    frame = features(engine, DELIVERY).set_index("slot_index")
+    assert frame.loc[17, "persistence_mw"] == 3100.0
+    assert frame.loc[17, "persistence_age_hours"] == 24
+    assert pd.isna(frame.loc[18, "persistence_mw"]), "a re-fetch counted before the first copy of its slot did"
+    kept = engine.query("SELECT solar_mw FROM core.area_actual ORDER BY slot_start")
+    assert list(kept["solar_mw"]) == [3100.0, 5100.0]

@@ -81,7 +81,7 @@ Rows are appended to `raw.*` and never updated. No SQL file in the project conta
 That time is set once, in SQL, at ingest ([sql/ingest](sql/ingest)):
 
 - Data that was already public before this archive started collecting (2026-12-12 04:00 UTC), and was downloaded in the initial backfill that day, gets a **modelled** time: run issue time plus 4 h 30 min for forecasts (3 h 30 min measured at the provider, plus a 1 h margin), slot end plus 1 h for actuals (12 to 42 min observed).
-- Data collected since then counts from the **observed** fetch time, but never from earlier than the modelled time. A live fetch can beat the modelled lag. If it counted, a live gate could use a forecast run that the backfilled history never uses, and the model would get lead times it was not trained on. The observed fetch time stays in `fetched_at`, as the evidence for tuning the model later.
+- Data collected since then counts from the **observed** fetch time, but never from earlier than the modelled time. A live fetch can beat the modelled lag. If it counted, a live gate could use a forecast run that the backfilled history never uses, and the model would get lead times it was not trained on. The observed fetch time stays in `fetched_at`, as the evidence for tuning the model later. (This rule dates from the evening of 12 December; 16 rows collected earlier that day keep their original stamp, see CLAIMS.md.)
 - A later copy of something already held, or an old item first downloaded after the backfill, counts from its own fetch time under the same rule, so a late download can never be back-dated.
 
 ### 3. Validation and quarantine
@@ -155,7 +155,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 ## Leakage tests
 
-`make test` runs 80 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 82 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|

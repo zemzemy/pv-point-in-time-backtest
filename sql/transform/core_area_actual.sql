@@ -1,4 +1,5 @@
--- core.area_actual (WRITE_TRUNCATE): every validated version of every slot, with its known_at.
+-- core.area_actual (WRITE_TRUNCATE): every validated version of every slot, with its known_at
+-- (one version per known_at).
 SELECT
   a.area,
   a.slot_start,
@@ -23,3 +24,10 @@ LEFT JOIN (
   ON a.batch_id = r.batch_id
   AND r.row_key = CONCAT(a.area, '|', FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', a.slot_start))
 WHERE r.row_key IS NULL
+-- Two copies of a slot fetched before slot end + modelled lag count from the same instant.
+-- Only the later fetch can ever be the answer, so the earlier copy stays in raw and is left
+-- out here.
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY a.area, a.slot_start, a.known_at
+  ORDER BY a.fetched_at DESC, a.batch_id DESC
+) = 1

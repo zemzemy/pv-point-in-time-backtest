@@ -21,3 +21,10 @@ LEFT JOIN (
     FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', n.valid_time)
   )
 WHERE r.row_key IS NULL
+-- Two copies of a run fetched before issue time + modelled lag count from the same instant.
+-- Only the later fetch can ever be the answer to "what did we know at T", so the earlier copy
+-- stays in raw and is left out here.
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY n.location_id, n.issue_time, n.valid_time, n.variable, n.available_at
+  ORDER BY n.fetched_at DESC, n.batch_id DESC
+) = 1
