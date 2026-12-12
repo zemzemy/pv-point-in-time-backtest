@@ -43,10 +43,14 @@ NWP_MODELLED_LATENCY = NWP_MEASURED_LATENCY + NWP_LATENCY_MARGIN
 ACTUAL_MODELLED_PUBLICATION_LAG = timedelta(hours=1)
 SLOT_MINUTES = 30
 
-# The first fetch of this archive ran at 2026-12-12 04:14 UTC. Anything that was already public
+# The first fetch of this archive ran at 2026-12-12 04:52 UTC. Anything that was already public
 # before this instant was backfilled, so its availability time is modelled. Anything after it is
 # stamped with the time our fetcher actually received it.
 ARCHIVE_LIVE_SINCE = datetime(2026, 12, 12, 4, 0, tzinfo=UTC)
+# The initial download ran from 04:52 to 06:15 UTC on that day. Only fetches inside this window
+# may take a modelled time: an old slot or run first fetched later was not in the archive at the
+# gates in between, so back-dating it would change what those gates saw.
+BACKFILL_WINDOW = timedelta(hours=3)
 
 FIRST_ARCHIVED_RUN_DATE = "2026-05-12"
 ACTUALS_FIRST_MONTH = "2024-02"
@@ -78,6 +82,13 @@ def archive_live_since() -> datetime:
     """Overridable so a simulated archive (CI, the Airflow demo) can declare its own start."""
     override = os.environ.get("PVPIT_LIVE_SINCE")
     return datetime.fromisoformat(override) if override else ARCHIVE_LIVE_SINCE
+
+
+def archive_backfill_until(live_since: datetime | None = None) -> datetime:
+    override = os.environ.get("PVPIT_BACKFILL_UNTIL")
+    if override:
+        return datetime.fromisoformat(override)
+    return (live_since or archive_live_since()) + BACKFILL_WINDOW
 
 
 def repo_root() -> Path:

@@ -104,13 +104,19 @@ def render() -> str:
     metrics = shadow["metrics"]
     masked = walk["overall_sun_up"][0]["masked_curtailed_slots"]  # type: ignore[index]
     scored = walk["overall_sun_up"][0]["all_slots"]  # type: ignore[index]
+    capacity = float(walk["capacity_mw"])  # type: ignore[arg-type]
+    hours: list[int] = walk["sun_up_hours_jst"]  # type: ignore[assignment]
+    audit: dict[str, int] = walk["asof_audit"]  # type: ignore[assignment]
     parts = [
-        f"Test window: delivery days **{walk['test_first']} to {walk['test_last']}** (56 days, real data). "
-        f"Training starts {walk['train_first']}. Errors are per 30-minute slot, as a share of 9,960 MW installed "
-        f"capacity, over the sun-up hours (06:00 to 17:00 JST, {scored} slots). "
+        f"Test window: delivery days **{walk['test_first']} to {walk['test_last']}** "
+        f"({walk['test_days']} days, real data). Training starts {walk['train_first']}. "
+        f"Errors are per 30-minute slot, as a share of {capacity:,.0f} MW installed "
+        f"capacity, over the sun-up hours ({hours[0]:02d}:00 to {hours[-1] + 1:02d}:00 JST, {scored} slots). "
         f"**{masked} of those slots were curtailed** and are masked in the metered view. "
         f"On {walk['fallback_days']} delivery days the forecast inputs were incomplete at the gate and the "
-        f"fallback chain served some or all slots; those slots are scored like any other.",
+        f"fallback chain served some or all slots; those slots are scored like any other. "
+        f"As-of audit of this run: {audit['newer_than_decision']} of {audit['slot_rows']:,} feature rows carry an "
+        f"input newer than their decision time.",
         "### Summary\n\n" + comparison(),
         "### Per slot, by lead time and hour of day (day-ahead, walk-forward, curtailed slots masked)\n\n"
         "`lead_hour` is hours from the 10:00 JST gate to the slot. `masked` is the number of curtailed slots "

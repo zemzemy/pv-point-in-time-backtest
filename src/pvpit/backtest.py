@@ -65,6 +65,21 @@ def make_folds(test_first: date, test_last: date, fold_days: int | None) -> tupl
     return tuple(folds)
 
 
+def asof_audit(engine: Engine, clock: str, first: date, last: date) -> dict[str, int]:
+    """Count feature rows whose newest input is later than their decision. Must be zero.
+
+    An audit, not the guard: the guard is the predicate inside the table function. This only
+    catches an input that is included in feature_asof_max, so a new join must add itself there."""
+    frame = engine.query(
+        sql_text("sql/checks/asof_audit.sql"),
+        {"first_delivery_date": first, "last_delivery_date": last, "clock": clock},
+    )
+    result = {name: int(cell(frame, name)) for name in ("slot_rows", "newer_than_decision")}
+    if result["newer_than_decision"]:
+        raise RuntimeError(f"as-of audit failed: {result}")
+    return result
+
+
 def first_gate(engine: Engine, delivery_date: date, clock: str) -> datetime:
     """The earliest decision time of a delivery day, asked of the same SQL that builds features."""
     frame = engine.query(

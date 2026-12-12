@@ -14,4 +14,4 @@ SELECT
   knowledge_basis
 FROM core.area_actual
 WHERE known_at <= p_label_cutoff
-QUALIFY ROW_NUMBER() OVER (PARTITION BY area, slot_start ORDER BY known_at DESC) = 1
+QUALIFY ROW_NUMBER() OVER (PARTITION BY area, slot_start ORDER BY known_at DESC, batch_id DESC) = 1

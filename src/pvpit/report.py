@@ -23,6 +23,11 @@ def _weighted(frame: pd.DataFrame, value: str, weight: str, squared: bool = Fals
     return float(np.average(values[keep], weights=weights[keep]))
 
 
+def sun_up_hours(metrics: pd.DataFrame) -> list[int]:
+    part = metrics[metrics["mean_label_share"] > SUN_UP_MIN_SHARE]
+    return sorted({int(hour) for hour in part["hour_jst"].tolist()})
+
+
 def overall(metrics: pd.DataFrame, sun_up_only: bool, models: tuple[str, ...] = MODELS) -> pd.DataFrame:
     """Slot-weighted roll-up of the per-slot rows. Still a per-slot error, averaged over slots;
     it is never an error on daily energy."""

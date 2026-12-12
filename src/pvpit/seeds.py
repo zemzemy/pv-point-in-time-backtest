@@ -31,8 +31,9 @@ VARIABLE_BOUNDS: tuple[tuple[str, str, float, float], ...] = (
 )
 
 
-def seed_frames(live_since: datetime | None = None) -> dict[str, pd.DataFrame]:
+def seed_frames(live_since: datetime | None = None, backfill_until: datetime | None = None) -> dict[str, pd.DataFrame]:
     live = pd.Timestamp(live_since or config.archive_live_since())
+    backfill_end = pd.Timestamp(backfill_until or config.archive_backfill_until(live.to_pydatetime()))
     first_day, last_day = date(2024, 1, 1), date(2027, 12, 31)
     days = [first_day + timedelta(days=i) for i in range((last_day - first_day).days + 1)]
     offsets = sorted(365 * year + shift for year in (1, 2) for shift in range(-15, 16))
@@ -64,16 +65,18 @@ def seed_frames(live_since: datetime | None = None) -> dict[str, pd.DataFrame]:
                     "nwp_jma_msm",
                     int(config.NWP_MODELLED_LATENCY.total_seconds() // 60),
                     live,
+                    backfill_end,
                     "Open-Meteo meta.json on 2026-12-12: run available 3h30m after initialisation; +1h margin",
                 ),
                 (
                     "actual_tohoku",
                     int(config.ACTUAL_MODELLED_PUBLICATION_LAG.total_seconds() // 60),
                     live,
+                    backfill_end,
                     "TSO same-day file on 2026-12-12: slot published 12-42 min after it ended; modelled as 60 min",
                 ),
             ],
-            columns=["feed", "modelled_lag_minutes", "live_since", "evidence"],
+            columns=["feed", "modelled_lag_minutes", "live_since", "backfill_until", "evidence"],
         ),
         "ref.capacity": pd.DataFrame(
             [(date.fromisoformat(d), mw, CAPACITY_SOURCE) for d, mw in CAPACITY_MW],
@@ -82,5 +85,6 @@ def seed_frames(live_since: datetime | None = None) -> dict[str, pd.DataFrame]:
     }
 
 
-def seed(engine: Engine, live_since: datetime | None = None) -> dict[str, int]:
-    return {table: engine.replace_rows(table, frame) for table, frame in seed_frames(live_since).items()}
+def seed(engine: Engine, live_since: datetime | None = None, backfill_until: datetime | None = None) -> dict[str, int]:
+    frames = seed_frames(live_since, backfill_until)
+    return {table: engine.replace_rows(table, frame) for table, frame in frames.items()}

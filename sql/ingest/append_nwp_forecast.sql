@@ -27,8 +27,11 @@ SELECT
     -- (Found by tests/test_replay_parity.py: back-dating a re-fetch changed past features.)
     WHEN s.fetched_at > f.first_fetched_at THEN s.fetched_at
     -- The run was already out before this archive existed (backfill): our fetch time says
-    -- nothing about history, so use the measured provider lag plus margin.
+    -- nothing about history, so use the measured provider lag plus margin. Only for fetches
+    -- made in the initial download: an old run first fetched later was not in the archive at
+    -- the gates in between.
     WHEN TIMESTAMP_ADD(s.issue_time, INTERVAL m.modelled_lag_minutes MINUTE) < m.live_since
+      AND s.fetched_at <= m.backfill_until
       THEN TIMESTAMP_ADD(s.issue_time, INTERVAL m.modelled_lag_minutes MINUTE)
     -- The archive was running: the row is known from the moment we fetched it, however late
     -- that was. Guessing "it was probably published earlier" is how a late fetch leaks.
@@ -36,7 +39,8 @@ SELECT
   END AS available_at,
   CASE
     WHEN s.fetched_at > f.first_fetched_at THEN 'observed_refetch'
-    WHEN TIMESTAMP_ADD(s.issue_time, INTERVAL m.modelled_lag_minutes MINUTE) < m.live_since THEN 'modelled'
+    WHEN TIMESTAMP_ADD(s.issue_time, INTERVAL m.modelled_lag_minutes MINUTE) < m.live_since
+      AND s.fetched_at <= m.backfill_until THEN 'modelled'
     ELSE 'observed'
   END AS availability_basis,
   s.fetched_at,

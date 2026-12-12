@@ -1,10 +1,29 @@
 {
-  "run_id": "intraday-20261212T061801Z-e8c60a",
+  "run_id": "intraday-20261212T070050Z-43fa3c",
   "engine": "duckdb",
   "clock": "intraday",
   "train_first": "2026-05-14",
   "test_first": "2026-10-17",
   "test_last": "2026-12-11",
+  "test_days": 56,
+  "capacity_mw": 9960.0,
+  "sun_up_hours_jst": [
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+  ],
+  "asof_audit": {
+    "slot_rows": 10176,
+    "newer_than_decision": 0
+  },
   "folds": 8,
   "training_rows": [
     7484,
@@ -62,7 +81,7 @@
       "slots": 2688,
       "priced_slots": 2688,
       "mean_price_jpy_per_kwh": 26.5604203869,
-      "error_value_jpy": 12688250962.500006,
+      "error_value_jpy": 12688250970.0,
       "nmae_price_weighted": 0.0356868494,
       "nmae_unweighted": 0.0439828631
     },
@@ -71,7 +90,7 @@
       "slots": 2688,
       "priced_slots": 2688,
       "mean_price_jpy_per_kwh": 26.5604203869,
-      "error_value_jpy": 4708934839.0534525,
+      "error_value_jpy": 4708934826.0,
       "nmae_price_weighted": 0.0132443036,
       "nmae_unweighted": 0.0182960045
     },

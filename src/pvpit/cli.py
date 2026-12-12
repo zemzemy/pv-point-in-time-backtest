@@ -51,6 +51,7 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
     train_first, test_first, test_last = default_windows(engine, clock, test_days)
     result = backtest.run_backtest(engine, clock, train_first, test_first, test_last, fold_days)
     metrics = backtest.per_slot_metrics(engine, result.run_id)
+    audit = backtest.asof_audit(engine, clock, train_first, test_last)
     gate = pipeline.gate_readiness(engine, test_first, test_last, clock)
     fallback_days = int((~gate["model_ready"].astype(bool)).sum())
     header = (
@@ -59,7 +60,9 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
         f"test : delivery days {test_first} .. {test_last} ({test_days} days, {len(result.folds)} fold(s), "
         f"training rows per fold {min(result.training_rows)}..{max(result.training_rows)})\n"
         f"capacity for normalisation: {LATEST_CAPACITY_MW:,.0f} MW | "
-        f"delivery days served by the fallback chain: {fallback_days}"
+        f"delivery days served by the fallback chain: {fallback_days}\n"
+        f"as-of audit: {audit['newer_than_decision']} of {audit['slot_rows']} feature rows carry an input newer "
+        f"than their decision time"
     )
     sun_up = report.overall(metrics, sun_up_only=True)
     all_slots = report.overall(metrics, sun_up_only=False)
@@ -102,6 +105,10 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
         "train_first": str(train_first),
         "test_first": str(test_first),
         "test_last": str(test_last),
+        "test_days": test_days,
+        "capacity_mw": LATEST_CAPACITY_MW,
+        "sun_up_hours_jst": report.sun_up_hours(metrics),
+        "asof_audit": audit,
         "folds": len(result.folds),
         "training_rows": list(result.training_rows),
         "fallback_days": fallback_days,
@@ -118,6 +125,10 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
 
 
 def run_step(engine: Engine, name: str, delivery_date: date) -> dict[str, object]:
+    # Fault injection for the orchestration test: proves the DAG still writes a forecast when a
+    # step dies. Never set in normal operation.
+    if os.environ.get("PVPIT_INJECT_FAILURE") == name:
+        raise RuntimeError(f"injected failure in step {name}")
     if name == "ingest":
         pipeline.step_setup(engine)
         # Off by default so tests and replays of past dates never touch the network.

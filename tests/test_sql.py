@@ -31,7 +31,11 @@ def test_sql_parses_as_bigquery_and_is_a_single_read_only_statement(path: object
 
 def test_the_asof_predicates_exist_in_exactly_one_place() -> None:
     """One canonical as-of join: no second copy in SQL, and no time filtering in Python."""
-    pattern = re.compile(r"(available_at|known_at)\s*<=")
+    # Any comparison on an availability column, either way round.
+    pattern = re.compile(
+        r"\b(available_at|known_at)\b\s*(<=|>=|<>|!=|<|>|BETWEEN\b)|(<=|>=|<>|!=|<|>)\s*(\w+\.)?(available_at|known_at)\b",
+        re.IGNORECASE,
+    )
     holders = {
         p.relative_to(repo_root()).as_posix() for p in SQL_FILES if pattern.search(p.read_text(encoding="utf-8"))
     }

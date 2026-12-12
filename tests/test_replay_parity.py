@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
 from pvpit import backtest, model
-from pvpit.engine import Engine
+from pvpit.engine import Engine, sql_text
 from pvpit.features import add_time_features, load_training_set
+from pvpit.seeds import seed
 from tests.helpers import features, jst, plant_actual_day, plant_actuals, plant_nwp_run, settle, utc
 
 
@@ -81,3 +82,44 @@ def test_training_and_prediction_are_repeatable(engine: Engine) -> None:
     pd.testing.assert_series_equal(first, second)
     assert first.between(0, 9960).all()
     assert training["delivery_date"].nunique() >= 20
+
+
+def test_first_copy_fetched_after_the_backfill_is_not_back_dated(engine: Engine) -> None:
+    # Found in review: "public before go-live" alone decided the modelled stamp, so an old slot
+    # or run first downloaded days later was back-dated into gates that never had it.
+    seed(engine, live_since=utc(2026, 12, 12, 4))
+    old_slot = jst(2026, 12, 8, 13, 0)
+    plant_actuals(engine, [(old_slot, 4000.0)], fetched_at=utc(2026, 12, 12, 5))  # in the backfill
+    late = utc(2026, 12, 20, 0, 30)
+    plant_actuals(engine, [(old_slot + timedelta(minutes=30), 7777.0)], fetched_at=late)
+    plant_nwp_run(engine, utc(2026, 12, 8, 21), fetched_at=utc(2026, 12, 25))
+    actual = engine.query("SELECT solar_mw, known_at, knowledge_basis FROM raw.area_actual ORDER BY slot_start")
+    assert list(actual["knowledge_basis"]) == ["modelled", "observed"]
+    assert pd.Timestamp(actual["known_at"].iloc[1]) == late
+    run = engine.query("SELECT DISTINCT available_at, availability_basis FROM raw.nwp_forecast")
+    assert list(run["availability_basis"]) == ["observed"]
+    assert pd.Timestamp(run["available_at"].iloc[0]) == utc(2026, 12, 25)
+    settle(engine)
+    labels = engine.query(
+        sql_text("sql/queries/label_at.sql"), {"label_cutoff": utc(2026, 12, 9, 1), "slot_start": old_slot}
+    )
+    assert list(labels["solar_mw"]) == [4000.0], "a slot first fetched on 20 Dec leaked into the 9 Dec cutoff"
+
+
+def test_two_copies_published_at_the_same_instant_resolve_the_same_way_every_time(engine: Engine) -> None:
+    # Fetch times are whole seconds: two files holding the same slot can land in the same one.
+    slot = jst(2026, 6, 8, 12, 0)
+    same_second = jst(2026, 6, 8, 14, 0)
+    first = plant_actuals(engine, [(slot, 4000.0)], fetched_at=same_second, kind="monthly")
+    second = plant_actuals(engine, [(slot, 4100.0)], fetched_at=same_second, kind="daily")
+    settle(engine)
+    expected = 4100.0 if second > first else 4000.0
+    for _ in range(3):
+        label = engine.query(
+            sql_text("sql/queries/label_at.sql"), {"label_cutoff": jst(2026, 6, 9, 10), "slot_start": slot}
+        )
+        assert list(label["solar_mw"]) == [expected]
+    # Noon on 10 June is decided at 10:00 on the 9th: the newest published noon is the 8th.
+    frame = features(engine, date(2026, 6, 10))
+    noon = frame[pd.to_datetime(frame["slot_start"], utc=True) == slot + timedelta(days=2)].iloc[0]
+    assert noon["persistence_mw"] == expected

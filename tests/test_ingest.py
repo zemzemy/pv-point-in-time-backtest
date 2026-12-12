@@ -111,3 +111,56 @@ def test_synthetic_archive_runs_through_the_whole_pipeline(engine: Engine, tmp_p
         noon.loc["climatology", "nmae_potential"]
     )
     assert set(metrics["lead_hour"]) == set(range(14, 38))
+
+
+def test_a_file_that_reverts_is_a_third_version_and_never_a_duplicate(engine: Engine, tmp_path: Path) -> None:
+    # Found in review: the batch id was (name, content), so the third copy of A, B, A shared an
+    # id with the first. An incremental load ignored it; a rebuild loaded it twice.
+    day = date(2026, 6, 2)
+    for hour, seed_value in ((1, 7), (2, 8), (3, 7)):
+        synthetic.write_actual_day(tmp_path, day, datetime(2026, 6, 3, hour, tzinfo=UTC), seed=seed_value)
+    assert load.load_actuals(engine, tmp_path)["batches"] == 3
+    assert load.load_actuals(engine, tmp_path)["batches"] == 0
+    noon = "TIMESTAMP '2026-06-02 03:00:00+00'"
+    versions = engine.query(
+        f"SELECT solar_mw, knowledge_basis FROM raw.area_actual WHERE slot_start = {noon} ORDER BY known_at"
+    )
+    assert list(versions["knowledge_basis"]) == ["observed", "observed_refetch", "observed_refetch"]
+    values = list(versions["solar_mw"])
+    assert values[0] == values[2] != values[1], "the reverted copy must be the latest version again"
+    assert engine.query("SELECT COUNT(*) AS n FROM raw.batch")["n"].iloc[0] == 3
+
+
+def test_a_source_that_is_down_does_not_stop_the_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Found in review: one 503 from the price site failed the ingest task, and with it every
+    # task after it, including the fallback forecast.
+    import httpx
+
+    from pvpit import daily
+    from pvpit.ingest import fetch_jepx, fetch_openmeteo, fetch_tohoku
+
+    def down(*_: object) -> dict[str, int]:
+        raise httpx.ConnectError("503 from the price site")
+
+    monkeypatch.setattr(fetch_jepx, "fetch_all", down)
+    monkeypatch.setattr(fetch_tohoku, "fetch_all", lambda *_: {"files": 1})
+    monkeypatch.setattr(fetch_openmeteo, "fetch_runs", lambda *_: (2, 0, 0))
+    result = daily.fetch_latest()
+    assert result["actuals"] == {"files": 1}
+    assert result["nwp"] == {"fetched": 2, "provider_missing": 0}
+    assert "503" in result["prices"]["error"]
+
+
+def test_the_asof_audit_counts_every_row_and_finds_nothing(engine: Engine, tmp_path: Path) -> None:
+    from pvpit import backtest
+
+    synthetic.build_archive(tmp_path, date(2026, 6, 1), date(2026, 6, 5))
+    load.load_nwp(engine, tmp_path)
+    load.load_actuals(engine, tmp_path)
+    pipeline.step_validate(engine)
+    pipeline.step_transform(engine)
+    for clock in ("day_ahead", "intraday"):
+        assert backtest.asof_audit(engine, clock, date(2026, 6, 3), date(2026, 6, 5)) == {
+            "slot_rows": 144,
+            "newer_than_decision": 0,
+        }

@@ -1,10 +1,11 @@
 # Backtest: day_ahead, walk-forward
 
 ```
-run_id day_ahead-20261212T062056Z-52d6ca | engine bigquery | clock day_ahead
+run_id day_ahead-20261212T070315Z-c56e13 | engine bigquery | clock day_ahead
 train: delivery days from 2026-05-14, labels limited to those published at each fold's first gate
 test : delivery days 2026-10-17 .. 2026-12-11 (56 days, 8 fold(s), training rows per fold 7458..9780)
 capacity for normalisation: 9,960 MW | delivery days served by the fallback chain: 3
+as-of audit: 0 of 10176 feature rows carry an input newer than their decision time
 ```
 
 ## Overall, sun-up slot-hours only

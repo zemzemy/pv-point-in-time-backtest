@@ -18,8 +18,9 @@ SELECT
   COUNT(*) AS slots,
   COUNT(m.slot_start) AS priced_slots,
   AVG(m.area_price_jpy_per_kwh) AS mean_price_jpy_per_kwh,
-  -- MW x 0.5 h = MWh, x 1000 = kWh, x JPY/kWh = JPY.
-  SUM(s.abs_error_mw * 0.5 * 1000 * m.area_price_jpy_per_kwh) AS error_value_jpy,
+  -- MW x 0.5 h = MWh, x 1000 = kWh, x JPY/kWh = JPY. Whole yen per slot, summed as integers,
+  -- so the total does not depend on the order a parallel engine adds floats in.
+  SUM(CAST(ROUND(s.abs_error_mw * 0.5 * 1000 * m.area_price_jpy_per_kwh) AS INT64)) AS error_value_jpy,
   SUM(s.abs_error_mw * m.area_price_jpy_per_kwh)
   / (SUM(m.area_price_jpy_per_kwh) * MAX(s.capacity_mw)) AS nmae_price_weighted,
   AVG(IF(m.slot_start IS NOT NULL, s.abs_error_mw, NULL)) / MAX(s.capacity_mw) AS nmae_unweighted

@@ -30,12 +30,13 @@ flowchart LR
   K --> F[["core.asof_features()<br/>core.labels_asof()"]]
   G --> D{"inputs complete<br/>at 10:00 JST?"}
   D -- yes --> T[train]
+  T --> I[forecast]
   T --> BT[backtest]
-  BT --> I[forecast]
   D -- no --> P[persistence fallback]
-  F -.same SQL.-> T
-  F -.same SQL.-> BT
-  F -.same SQL.-> I
+  X[any task fails] -.-> P
+  F -.->|same SQL| T
+  F -.->|same SQL| BT
+  F -.->|same SQL| I
   I --> S[("serving.prediction")]
   P --> S
 ```
@@ -72,16 +73,16 @@ Gate times come from the JEPX trading rules: the spot market for day D closes at
 
 Every download is stored byte for byte with a sidecar file: URL, fetch time, HTTP status, sha256. The grid operator revises past values without keeping history, so a file is stored again whenever its bytes change. That is the only way to keep a revision history at all.
 
-Rows are appended to `raw.*` and never updated. There is no `UPDATE`, `DELETE` or `MERGE` anywhere in the project: writes are append jobs or whole-table replacements of derived tables. Each row carries the time it became usable:
+Rows are appended to `raw.*` and never updated. No SQL file in the project contains `UPDATE`, `DELETE` or `MERGE` (a test parses every file). On BigQuery each write is an append job or a truncate-and-reload of a derived table; the local engine emulates that reload by emptying the derived table first. Each row carries the time it became usable:
 
 - `raw.nwp_forecast.available_at`: when the forecast run could be downloaded.
 - `raw.area_actual.known_at`: when the actual for that slot was published.
 
 That time is set once, in SQL, at ingest ([sql/ingest](sql/ingest)):
 
-- Data that was already public before this archive started collecting (2026-12-12 04:00 UTC) gets a **modelled** time: run issue time plus 4 h 30 min for forecasts (3 h 30 min measured at the provider, plus a 1 h margin), slot end plus 1 h for actuals (12 to 42 min observed).
+- Data that was already public before this archive started collecting (2026-12-12 04:00 UTC), and was downloaded in the initial backfill that day, gets a **modelled** time: run issue time plus 4 h 30 min for forecasts (3 h 30 min measured at the provider, plus a 1 h margin), slot end plus 1 h for actuals (12 to 42 min observed).
 - Data collected since then gets the **observed** fetch time.
-- A later copy of something already held always gets its own fetch time, so a re-download can never be back-dated.
+- A later copy of something already held, or an old item first downloaded after the backfill, always gets its own fetch time, so a late download can never be back-dated.
 
 ### 3. Validation and quarantine
 
@@ -104,9 +105,9 @@ Real archive: 835 runs landed with 1,362,816 expected cells, 0 missing; 21 of 85
 
 [sql/tvf/asof_features.sql](sql/tvf/asof_features.sql) is a table function, `core.asof_features(first_day, last_day, clock)`. For each 30-minute slot it works out the decision time and then reads only rows with `available_at <= decision_ts` (forecasts) or `known_at <= decision_ts` (actuals), taking the latest forecast run that qualifies. [sql/tvf/labels_asof.sql](sql/tvf/labels_asof.sql) does the same for training labels: the latest published version of each slot at a cutoff.
 
-Training, backtest and the live forecast all call these two functions through [sql/queries](sql/queries). There is no time filtering in Python. A test fails the build if an as-of predicate appears in any other SQL file, or if pandas code filters on a time column.
+Training, backtest and the live forecast all call these two functions through [sql/queries](sql/queries). There is no time filtering in Python. A test fails the build if any comparison on `available_at` or `known_at` appears in another SQL file, or if Python code compares those columns or `decision_ts`.
 
-Each output row also carries `feature_asof_max`, the newest timestamp of anything that went into it, so "nothing is newer than the decision" can be checked on every row of the real data, and is.
+Each output row also carries `feature_asof_max`, the newest timestamp of anything that went into it, so "nothing is newer than the decision" can be counted on every row. Each backtest run does that and stops if the count is not zero. It is an audit, not the guard: the guard is the predicate inside the function.
 
 ### 6. Model and baselines
 
@@ -131,15 +132,20 @@ The area total has no outage information, so no outage masking is possible at th
 
 [dags/pv_pit_backtest_dag.py](dags/pv_pit_backtest_dag.py), `pv_pit_backtest_dag`, scheduled 09:20 JST:
 
-`ingest → validate → transform → completeness_check → gate_check → train → backtest → forecast → report`
+`ingest → validate → transform → completeness_check → gate_check → train → forecast → report`, with `backtest` running beside `forecast` as a diagnostic.
 
-`gate_check` is a branch. If the forecast inputs for tomorrow are not complete as of 10:00, the run skips the model and goes to `fallback_persistence`, so there is always a forecast on time. The DAG has no logic of its own: each task calls the `pvpit` command, which is installed in its own virtualenv in the image, and passes only the delivery date. Every cutoff is derived from that date in SQL, so re-running an old DAG run replays that day as it was.
+There are two reasons to serve persistence, and they are kept apart:
 
-`make airflow-demo` builds the image and runs the DAG twice on a simulated archive: a normal day, and a day where the provider was down before the gate. CI does this on every push and checks which branch each run took.
+- **Late inputs are normal.** `gate_check` is a branch. If the forecast inputs for tomorrow are not complete as of 10:00, the run skips the model, goes to `fallback_persistence`, and ends green. A source that is down at fetch time does not fail the run either: the load carries on with what the archive holds and the gate decides.
+- **A failed task is not normal.** If any task fails or times out (a broken load, a training error), `rescue_persistence` still writes a persistence forecast and the run ends red.
+
+Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute timeout, and a real deadline alert is listed under production below. The DAG has no logic of its own: each task calls the `pvpit` command, which is installed in its own virtualenv in the image, and passes only the delivery date. Every cutoff is derived from that date in SQL, so re-running an old DAG run replays that day as it was.
+
+`make airflow-demo` builds the image and runs the DAG three times on a simulated archive: a normal day, a day where the provider was down before the gate, and a day where training is made to fail. CI does this on every push and checks what served each day and that the failed run ends red.
 
 ### 9. Terraform
 
-[infra/](infra) creates five datasets, 25 tables and the two table functions from the *same* `schemas/*.json` and `sql/tvf/*.sql` files the local engine uses, plus a pipeline service account that can run jobs and write these datasets and nothing else. A billing budget (`enable_budget_alert`) and keyless GitHub-to-GCP login (`enable_github_oidc`) are behind variables that default to off. Every BigQuery job sets `maximum_bytes_billed`.
+[infra/](infra) creates five datasets, 25 tables and the two table functions from the *same* `schemas/*.json` and `sql/tvf/*.sql` files the local engine uses, plus a pipeline service account that can run jobs and write these datasets and nothing else. A billing budget (`enable_budget_alert`) and keyless GitHub-to-GCP login (`enable_github_oidc`) are behind variables that default to off. Every BigQuery query job sets `maximum_bytes_billed`.
 
 ### 10. CI
 
@@ -147,7 +153,7 @@ The area total has no outage information, so no outage masking is possible at th
 
 ## Leakage tests
 
-`make test` runs 67 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 74 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|
@@ -159,16 +165,21 @@ The area total has no outage information, so no outage masking is possible at th
 | `test_training_set_only_contains_labels_published_by_the_cutoff` | The training set cannot contain a label published after the first gate of the test fold. |
 | `test_features_for_a_past_gate_do_not_change_when_newer_data_arrives` | Replay parity: features for an old gate are identical before and after later data, revisions and re-downloads are loaded. |
 | `test_labels_are_bitemporal` | A revised actual changes the label only for cutoffs after the revision was published. |
+| `test_first_copy_fetched_after_the_backfill_is_not_back_dated` | An old slot or run first downloaded days later is known from its download time, not from a modelled earlier time. |
+| `test_two_copies_published_at_the_same_instant_resolve_the_same_way_every_time` | Two files landed in the same second cannot make a replay pick differently. |
+| `test_the_asof_audit_counts_every_row_and_finds_nothing` | The per-run audit of `feature_asof_max` works on both clocks. |
 | `test_1500_utc_is_the_date_rollover`, `test_slots_and_gate_match_zoneinfo` | Slot 0 starts at 15:00 UTC on D-1; month-end, year-end and leap-day dates agree with the timezone database. |
 | `test_the_asof_predicates_exist_in_exactly_one_place` | No second copy of the time logic in SQL or in Python. |
 | `test_gate_boundary_holds_on_bigquery`, `test_every_query_returns_the_same_rows_on_both_engines` | The same planted-row test and a full row-by-row comparison on real BigQuery. |
 
-Writing these tests found three real defects in my own first version, all fixed: a late re-download of an old run was back-dated to its issue time; a "fetched within 24 hours means live" rule back-dated late live fetches; and two identical backtests disagreed by up to 66 MW because parallel float sums differ in the last bit. [CLAIMS.md](CLAIMS.md) has the details.
+Writing these tests found three real defects in my own first version, all fixed: a late re-download of an old run was back-dated to its issue time; a "fetched within 24 hours means live" rule back-dated late live fetches; and two identical backtests disagreed by up to 66 MW because parallel float sums differ in the last bit.
+
+Before publishing I ran a second review pass over the time logic. It found no leakage in the reported numbers, and four more defects, each now fixed with a test: an old item first downloaded after the backfill would have been back-dated; two copies with the same publication second had no tie-break; a file that reverts to earlier content was mishandled; and a failed task skipped the fallback forecast. Re-running everything after the fixes gave the same slices and the same metrics. [CLAIMS.md](CLAIMS.md) has the details.
 
 ## Results
 
 <!-- results:start -->
-Test window: delivery days **2026-10-17 to 2026-12-11** (56 days, real data). Training starts 2026-05-14. Errors are per 30-minute slot, as a share of 9,960 MW installed capacity, over the sun-up hours (06:00 to 17:00 JST, 1232 slots). **47 of those slots were curtailed** and are masked in the metered view. On 3 delivery days the forecast inputs were incomplete at the gate and the fallback chain served some or all slots; those slots are scored like any other.
+Test window: delivery days **2026-10-17 to 2026-12-11** (56 days, real data). Training starts 2026-05-14. Errors are per 30-minute slot, as a share of 9,960 MW installed capacity, over the sun-up hours (06:00 to 17:00 JST, 1232 slots). **47 of those slots were curtailed** and are masked in the metered view. On 3 delivery days the forecast inputs were incomplete at the gate and the fallback chain served some or all slots; those slots are scored like any other. As-of audit of this run: 0 of 10,176 feature rows carry an input newer than their decision time.
 
 ### Summary
 
@@ -218,7 +229,7 @@ Challenger `lightgbm_l1` differs only by `{"objective": "regression_l1"}`. nMAE 
 
 ### Same SQL on BigQuery
 
-The same two day-ahead runs on live BigQuery (day_ahead_single_split, day_ahead_walk_forward) were scored on the same slices (identical slice fingerprints) and every per-slot metric agrees with the DuckDB run to within 2.2e-16. A full build plus the single-split backtest took 25 query jobs and scanned 0.87 GB.
+The same two day-ahead runs on live BigQuery (day_ahead_single_split, day_ahead_walk_forward) were scored on the same slices (identical slice fingerprints) and every per-slot metric agrees with the DuckDB run to within 1.7e-16. A full build plus the single-split backtest took 26 query jobs and scanned 1.18 GB.
 <!-- results:end -->
 
 Read these with the Limitations below in mind. In particular: seven months of history, a test window in autumn and early winter, and availability times that are modelled for everything collected before 12 December 2026.
@@ -229,13 +240,14 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 - **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times.
 - **Actuals are preliminary values as of the download.** The operator's earlier revisions cannot be recovered. For the backfilled period the replay reproduces *timing*, not the revision state on the day.
 - **Area total only.** No plant data, so no outage masking. "Potential" output relies on the operator's published curtailment estimate. On 10 and 11 November 2026 the source reported a flat 17 MW through the night; it is kept as published.
-- **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified.
-- **Coarse weather input.** Seven grid points at prefectural capitals, not weighted by where the panels are. Hourly forecasts are applied to both half-hour slots without interpolation.
+- **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified. Adding a newer figure changes the normalisation and the model's target scaling, so a replay is exact only for a fixed capacity table.
+- **The backtest gate is the market close itself.** The decision time is 10:00:00 and the rule is `<=`. A live run starts at 09:20 and a bid needs lead time, so live sees slightly less than the backtest. With the modelled one-hour lag, the 08:30 slot of D-1 counts as known at exactly 10:00 in the backfill: one early-morning slot a day, used by persistence and the lag features. A production system sets the data cut-off ahead of the gate.
+- **Coarse weather input.** Seven grid points at prefectural capitals, not weighted by where the panels are. Hourly forecasts are applied to both half-hour slots without interpolation: radiation is the mean of the hour, the other variables are end-of-hour values, and the clear-sky ratio divides an hourly mean by a half-hour sun position, so it is jagged at low sun.
 - **Untuned point forecast.** Fixed hyperparameters, no probabilistic output.
 - **The promotion decision used the test window.** The shadow comparison and the reported test window are the same 56 days, so those days are not an unbiased estimate for the promoted challenger.
 - **Price weighting is a proxy.** Errors are valued at the day-ahead area price as if the whole area were one balancing group. Real cost depends on imbalance prices, which are not ingested.
 - **The intraday run changes only the clock.** It uses the newest forecast run and same-slot history available one hour before delivery, but not the last few observed slots as features, and its persistence baseline is same-slot, not latest-observation. It understates what an intraday model can do.
-- **What was not run.** Docker is not installed on my machine, so the Compose stack (Airflow, MLflow) is verified in GitHub Actions only, with `airflow dags test` on a simulated archive; the scheduler was not left running for days. The DAG runs the DuckDB engine; the BigQuery engine was run from the command line. The Terraform budget and GitHub OIDC resources pass `validate` but were not applied.
+- **What was not run.** Docker is not installed on my machine, so the Compose stack (Airflow, MLflow) is verified in GitHub Actions only, with `airflow dags test` on a simulated archive; the scheduler was not left running for days, and the live-fetch path inside Airflow was not run (its error handling is unit-tested). The DAG runs the DuckDB engine; the BigQuery engine was run from the command line. The Terraform budget and GitHub OIDC resources pass `validate` but were not applied.
 - **Provider holes.** 21 of 856 scheduled runs are absent at the provider and one is empty. In the test window this put three delivery days partly or fully on the fallback chain.
 
 ## What I'd do in production

@@ -43,16 +43,18 @@ nwp_asof AS (
     f.available_at
   FROM decision AS d
   INNER JOIN core.nwp_forecast AS f
-    -- The hourly value stamped HH:00 is the mean of the preceding hour, so it describes the
-    -- two slots starting HH-1:00 and HH-1:30. Both slots get the same value: the model is told
-    -- the truth about NWP resolution instead of an interpolated half-hour that never existed.
+    -- Radiation stamped HH:00 is the mean of the preceding hour, so it describes the two slots
+    -- starting HH-1:00 and HH-1:30. Cloud, temperature and wind are instantaneous values at
+    -- HH:00, read here as the end-of-hour state for the same two slots. Both slots get the same
+    -- value: the model is told the truth about NWP resolution instead of an interpolated
+    -- half-hour that never existed.
     ON f.valid_time = TIMESTAMP_ADD(TIMESTAMP_TRUNC(d.slot_start, HOUR), INTERVAL 1 HOUR)
     AND f.available_at <= d.decision_ts
     -- A run older than 30 h is treated as missing: serving it silently would hide a feed outage.
     AND f.issue_time >= TIMESTAMP_SUB(d.decision_ts, INTERVAL 30 HOUR)
   QUALIFY ROW_NUMBER() OVER (
     PARTITION BY d.decision_ts, d.slot_start, f.location_id, f.variable
-    ORDER BY f.issue_time DESC, f.available_at DESC
+    ORDER BY f.issue_time DESC, f.available_at DESC, f.batch_id DESC
   ) = 1
 ),
 
@@ -103,7 +105,9 @@ actual_asof AS (
     AND a.known_at <= d.decision_ts
   QUALIFY ROW_NUMBER() OVER (
     PARTITION BY d.decision_ts, d.slot_start, a.slot_start
-    ORDER BY a.known_at DESC
+    -- batch_id breaks ties: two files landed in the same second must resolve the same way
+    -- on every run and on both engines.
+    ORDER BY a.known_at DESC, a.batch_id DESC
   ) = 1
 ),
 
@@ -145,7 +149,9 @@ climatology_asof AS (
     AND a.known_at <= d.decision_ts
   QUALIFY ROW_NUMBER() OVER (
     PARTITION BY d.decision_ts, d.slot_start, a.slot_start
-    ORDER BY a.known_at DESC
+    -- batch_id breaks ties: two files landed in the same second must resolve the same way
+    -- on every run and on both engines.
+    ORDER BY a.known_at DESC, a.batch_id DESC
   ) = 1
 ),
 

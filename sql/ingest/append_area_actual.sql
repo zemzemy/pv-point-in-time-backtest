@@ -1,6 +1,7 @@
 -- Appended to raw.area_actual (WRITE_APPEND). The TSO revises past values silently and keeps
 -- no history, so a later copy of a slot is a new version known only from the moment we fetched
--- it. Only the first copy of an old slot may take the modelled publication time.
+-- it. Only the first copy of an old slot, fetched during the initial download, may take the
+-- modelled publication time.
 WITH first_seen AS (
   SELECT
     area,
@@ -25,15 +26,19 @@ SELECT
   s.wind_curtailed_mw,
   CASE
     WHEN s.fetched_at > f.first_fetched_at THEN s.fetched_at
-    -- Published before this archive existed: modelled as slot end + the measured lag.
+    -- Published before this archive existed and fetched in the initial download: modelled as
+    -- slot end + the measured lag. A first copy fetched after the backfill was not in the
+    -- archive at the gates in between, so it falls through to its fetch time.
     WHEN TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE) < m.live_since
+      AND s.fetched_at <= m.backfill_until
       THEN TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE)
     -- The archive was running: known from the moment we fetched it.
     ELSE s.fetched_at
   END AS known_at,
   CASE
     WHEN s.fetched_at > f.first_fetched_at THEN 'observed_refetch'
-    WHEN TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE) < m.live_since THEN 'modelled'
+    WHEN TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE) < m.live_since
+      AND s.fetched_at <= m.backfill_until THEN 'modelled'
     ELSE 'observed'
   END AS knowledge_basis,
   s.source_kind,

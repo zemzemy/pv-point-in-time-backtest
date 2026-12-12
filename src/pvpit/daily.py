@@ -1,14 +1,18 @@
 """The daily gate run: what the Airflow DAG executes for one delivery day.
 
 Every function takes the delivery date and derives its cutoffs from the gate of that day, so a
-DAG run replayed for a past date sees exactly what it would have seen then, including labels.
+DAG run replayed for a past date sees what was knowable at that gate, including labels. (A live
+run at 09:20 sees slightly less: whatever is ingested between 09:20 and 10:00.)
 """
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import lightgbm as lgb
 import pandas as pd
 
@@ -23,14 +27,30 @@ from pvpit.ingest import fetch_jepx, fetch_openmeteo, fetch_tohoku
 CLOCK = "day_ahead"
 
 
-def fetch_latest() -> dict[str, object]:
-    """Download what the sources have published since the last run."""
-    now = datetime.now(UTC)
+def _attempt(source: str, fetch: Callable[[], object]) -> object:
+    try:
+        return fetch()
+    except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+        print(f"fetch of {source} failed, continuing with what the archive holds: {exc!r}", file=sys.stderr, flush=True)
+        return {"error": repr(exc)}
+
+
+def _fetch_nwp(now: datetime) -> dict[str, int]:
     fetched, _, missing = fetch_openmeteo.fetch_runs((now - timedelta(days=3)).date(), now.date())
+    return {"fetched": fetched, "provider_missing": missing}
+
+
+def fetch_latest() -> dict[str, object]:
+    """Download what the sources have published since the last run.
+
+    A source that is down must not stop the run. The gate check decides from what the archive
+    holds, so an outage ends in the fallback forecast instead of in no forecast; the error is
+    returned so the run log names the source."""
+    now = datetime.now(UTC)
     return {
-        "actuals": fetch_tohoku.fetch_all((now + timedelta(hours=9)).date()),
-        "nwp": {"fetched": fetched, "provider_missing": missing},
-        "prices": fetch_jepx.fetch_all(now.date()),
+        "actuals": _attempt("actuals", lambda: fetch_tohoku.fetch_all((now + timedelta(hours=9)).date())),
+        "nwp": _attempt("nwp", lambda: _fetch_nwp(now)),
+        "prices": _attempt("prices", lambda: fetch_jepx.fetch_all(now.date())),
     }
 
 
@@ -96,7 +116,8 @@ def forecast(engine: Engine, delivery_date: date, use_model: bool) -> dict[str, 
     booster = lgb.Booster(model_file=str(model_path(delivery_date))) if use_model else None
     rows = backtest.predict_fold(booster, features)
     rows = rows[rows["model_name"] == model_lib.MODEL_NAME].copy()
-    rows["run_id"] = f"forecast-{delivery_date:%Y%m%d}-{datetime.now(UTC):%H%M%S}"
+    # Full timestamp, so "latest" by run id is latest in time even across re-runs on other days.
+    rows["run_id"] = f"forecast-{delivery_date:%Y%m%d}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
     rows["clock"] = CLOCK
     rows["train_cutoff"] = backtest.first_gate(engine, delivery_date, CLOCK) if use_model else pd.NaT
     rows["created_at"] = datetime.now(UTC)

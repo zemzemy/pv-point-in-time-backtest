@@ -1,10 +1,29 @@
 {
-  "run_id": "day_ahead-20261212T062056Z-52d6ca",
+  "run_id": "day_ahead-20261212T070315Z-c56e13",
   "engine": "bigquery",
   "clock": "day_ahead",
   "train_first": "2026-05-14",
   "test_first": "2026-10-17",
   "test_last": "2026-12-11",
+  "test_days": 56,
+  "capacity_mw": 9960.0,
+  "sun_up_hours_jst": [
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+  ],
+  "asof_audit": {
+    "slot_rows": 10176,
+    "newer_than_decision": 0
+  },
   "folds": 8,
   "training_rows": [
     7458,
@@ -62,7 +81,7 @@
       "slots": 2688,
       "priced_slots": 2688,
       "mean_price_jpy_per_kwh": 26.5604203869,
-      "error_value_jpy": 12688250962.499987,
+      "error_value_jpy": 12688250970,
       "nmae_price_weighted": 0.0356868494,
       "nmae_unweighted": 0.0439828631
     },
@@ -71,7 +90,7 @@
       "slots": 2688,
       "priced_slots": 2688,
       "mean_price_jpy_per_kwh": 26.5604203869,
-      "error_value_jpy": 5760680348.094508,
+      "error_value_jpy": 5760680328,
       "nmae_price_weighted": 0.0162024327,
       "nmae_unweighted": 0.0209647041
     },
@@ -80,15 +99,15 @@
       "slots": 2688,
       "priced_slots": 2688,
       "mean_price_jpy_per_kwh": 26.5604203869,
-      "error_value_jpy": 17960849490.0,
+      "error_value_jpy": 17960849490,
       "nmae_price_weighted": 0.050516508,
       "nmae_unweighted": 0.0628255955
     }
   ],
   "warehouse_usage_so_far": {
-    "query_jobs": 30,
-    "bytes_processed": 1198427180,
-    "bytes_billed": 1929379840,
+    "query_jobs": 31,
+    "bytes_processed": 1923439100,
+    "bytes_billed": 2589982720,
     "max_bytes_billed_per_job": 2000000000
   }
 }

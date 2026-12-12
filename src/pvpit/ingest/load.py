@@ -129,7 +129,9 @@ def load_actuals(engine: Engine, landing: Path | None = None) -> dict[str, int]:
         record = read_sidecar(payload_path)
         kind = payload_path.parents[2].name
         logical_name = payload_path.parents[1].name
-        this_batch = batch_id(logical_name, record.sha256)
+        # One batch per landed copy, not per content: if the operator reverts a file (A, B, A)
+        # the third copy is a new version, published when we fetched it.
+        this_batch = batch_id(f"{logical_name}@{payload_path.parent.name}", record.sha256)
         if this_batch in known:
             continue
         fetched_at = _fetched_at(record)
@@ -191,7 +193,7 @@ def load_prices(engine: Engine, landing: Path | None = None) -> dict[str, int]:
     frames: list[pd.DataFrame] = []
     for payload_path in sorted(p for p in root.glob("fy=*/fetched=*/*.csv")):
         record = read_sidecar(payload_path)
-        this_batch = batch_id(payload_path.name, record.sha256)
+        this_batch = batch_id(f"{payload_path.name}@{payload_path.parent.name}", record.sha256)
         if this_batch in known:
             continue
         rows = parse_jepx_spot(payload_path.read_bytes(), config.AREA)

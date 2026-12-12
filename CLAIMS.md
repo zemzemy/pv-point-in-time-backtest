@@ -19,23 +19,27 @@ Environments:
 | One canonical as-of join shared by training, backtest and inference | `sql/tvf/*.sql`, `sql/queries/*.sql`, `tests/test_sql.py::test_the_asof_predicates_exist_in_exactly_one_place` | ran | ran (functions created by Terraform) | tests |
 | Gate boundary: 09:59 in, 10:01 out | `tests/test_gate_boundary.py` (8 tests); `tests/test_bigquery_parity.py::test_gate_boundary_holds_on_bigquery` | ran | ran, 3 of 3 BigQuery tests passed | DuckDB tests |
 | Calendar edges: 15:00 UTC rollover, month-end, year-end, leap day | `tests/test_calendar_edges.py` (4 tests, parametrised dates) | ran | not separately | ran |
-| Replay parity | `tests/test_replay_parity.py` (4 tests); `tests/test_shadow_and_prices.py` asserts two backtests give identical forecasts | ran | fingerprints and metrics equal to DuckDB | ran |
-| DuckDB and BigQuery give the same rows | `tests/test_bigquery_parity.py::test_every_query_returns_the_same_rows_on_both_engines`; full real runs agree on every per-slot metric to 2.2e-16 with identical slice fingerprints (`reports/duckdb` vs `reports/bigquery`) | ran | ran | not run (no cloud credentials in CI, by design) |
+| Replay parity | `tests/test_replay_parity.py` (6 tests); `tests/test_shadow_and_prices.py` asserts two backtests give identical forecasts | ran | fingerprints and metrics equal to DuckDB | ran |
+| DuckDB and BigQuery give the same rows | `tests/test_bigquery_parity.py::test_every_query_returns_the_same_rows_on_both_engines`; full real runs agree on every per-slot metric to 1.7e-16 with identical slice fingerprints (`reports/duckdb` vs `reports/bigquery`) | ran | ran | not run (no cloud credentials in CI, by design) |
 | LightGBM vs persistence vs climatology, per slot | `reports/duckdb/*.md`, `*_per_slot_metrics.csv`; run ids inside each file | ran, real data | ran, real data (single split and walk-forward) | simulated data only |
-| Curtailment masking, both views | `sql/eval/per_slot_metrics.sql`, `sql/transform/core_area_actual.sql`; 576 curtailed slots since 2026-05-14, 47 in the sun-up test slots | ran | ran | tests |
-| Airflow DAG `pv_pit_backtest_dag` with fallback branch | `dags/`, `docker/dag_smoke_test.sh`: two `airflow dags test` runs, model on the normal day (48 slots `model`), persistence when inputs missed the gate (48 slots `persistence`) | **not run** (Docker is not installed on this machine) | not run | ran on every push |
+| Curtailment masking, both views | `sql/eval/per_slot_metrics.sql`, `sql/transform/core_area_actual.sql`; 574 curtailed slots since 2026-05-14, 47 in the sun-up test slots | ran | ran | tests |
+| Airflow DAG `pv_pit_backtest_dag` with fallback branch | `dags/`, `docker/dag_smoke_test.sh`: three `airflow dags test` runs. Model on the normal day (48 slots `model`); persistence when inputs missed the gate (48 slots `persistence`, green run); persistence from the rescue task when training is made to fail (48 slots, red run) | **not run** (Docker is not installed on this machine) | not run | ran on every push |
 | The DAG's step functions | `pvpit step ...` run by hand in the same order | ran on a simulated archive | not run | ran inside Airflow |
-| All GCP resources in Terraform | `infra/`: first apply created 36 resources; after adding prices, 25 tables; a following `plan` reported "No changes" | fmt, validate | **applied**: 5 datasets, 25 tables, 2 table functions, 1 service account, 6 IAM bindings | fmt, `init -lockfile=readonly -backend=false`, validate |
+| All GCP resources in Terraform | `infra/`: first apply created 36 resources; after adding prices, 25 tables; a following `plan` reported "No changes" | fmt, validate | **applied**: 5 datasets, 25 tables, 2 table functions, 1 service account, 6 IAM bindings; after the review fixes 1 reference table replaced and 2 functions updated, then "No changes" | fmt, `init -lockfile=readonly -backend=false`, validate |
 | Budget alert and GitHub OIDC resources | `infra/budget.tf`, `infra/ci_identity.tf`, both behind variables defaulting to `false` | validate only | **ready for apply, not applied** (no billing account; CI needs no cloud access) | validate only |
-| `maximum_bytes_billed` on every job | `BigQueryEngine._job_config`, cap 2 GB | n/a | ran: 25 jobs, 0.87 GB scanned for build + single split; 30 jobs, 1.20 GB for walk-forward | n/a |
+| `maximum_bytes_billed` on every job | `BigQueryEngine._job_config`, cap 2 GB | n/a | ran: 26 query jobs, 1.18 GB scanned for build + single split; 31 jobs, 1.92 GB for build + walk-forward. Load jobs have no such setting | n/a |
 | Walk-forward backtest (stretch 1) | `pvpit backtest --fold-days 7`, 8 folds, training rows 7,458 to 9,780 | ran | ran | simulated data |
 | MLflow champion vs challenger (stretch 2) | `src/pvpit/shadow.py`, `reports/duckdb/day_ahead_shadow.*`; registry aliases set | ran, real data, SQLite store | not run | ran against the MLflow server container, simulated data |
 | Price-weighted error (stretch 3) | `sql/eval/price_weighted.sql`, hand-arithmetic test | ran, real prices | ran | test |
 | Second decision clock (stretch 4) | `p_clock = 'intraday'`, `reports/duckdb/intraday_walk_forward.*` | ran | parity test covers both clocks | tests |
+| As-of audit on every backtest run | `sql/checks/asof_audit.sql`, `backtest.asof_audit`: 0 of 10,176 feature rows newer than their decision, on each of the five reported runs | ran | ran | simulated data |
+| A source outage does not stop the run | `daily.fetch_latest`, `tests/test_ingest.py::test_a_source_that_is_down_does_not_stop_the_fetch` | unit test only | not run | unit test only |
 | Zero secrets | gitleaks 8.30.1 over the full history: no leaks found | ran before every push | n/a | ran |
 | README numbers match the reports | `scripts/render_results.py --check` | ran | n/a | ran |
 
-Not done at all: a multi-day run of the Airflow scheduler; the BigQuery engine inside the DAG; a GCS landing zone; any paid resource.
+Not done at all: a multi-day run of the Airflow scheduler; the live-fetch path inside Airflow; the BigQuery engine inside the DAG; a GCS landing zone; any paid resource.
+
+After the review fixes (below) the local warehouse was rebuilt from the landing zone, and the BigQuery raw tables were emptied and rebuilt the same way, because batch ids changed. Every reported run was repeated: same slice fingerprints, same metrics.
 
 ## Design decisions
 
@@ -47,9 +51,9 @@ Where I built something different from the obvious approach, and why. The short 
 4. **Labels are bitemporal.** `core.labels_asof(cutoff)` limits training labels to those published at the first gate of the fold.
 5. **Fail fast versus fallback.** Split by cause: missing cells in a landed run stop the pipeline; an absent run is lateness and goes to the gate branch.
 6. **Curtailment.** Training target is potential output; evaluation reports the masked (metered) view and the potential view. Masking alone is a selection bias toward cloudy slots.
-7. **Lead time versus hour of day.** Identical axis for a single gate; the table shows both, and the intraday clock provides real lead variation.
+7. **Lead time versus hour of day.** Identical axis for a single gate; the table shows both. The intraday clock adds a second regime (lead 1 h for every slot), not a lead-time curve.
 8. **Capacity.** A dated table (2024-03 8,530 MW, 2025-03 9,330 MW, 2026-03 9,820 MW, 2026-10 9,960 MW) from the operator's connection-status page; the latest value normalises. AC/DC basis unverified.
-9. **Availability stamping.** An explicit go-live time replaced heuristics; a later copy of anything gets its own fetch time. Both rules exist because tests found leaks in my earlier versions (below).
+9. **Availability stamping.** An explicit go-live time replaced heuristics. A modelled time is allowed only for data public before go-live *and* fetched in the initial download (a three-hour window; the real download ran 04:52 to 06:15 UTC). A later copy of anything, or an old item first fetched after that window, gets its own fetch time. Each rule exists because a test or the review found a leak without it (below).
 10. **No DML.** Works in the sandbox and makes "append-only" something the job type enforces.
 11. **`WRITE_TRUNCATE_DATA`, not `WRITE_TRUNCATE`.** The first BigQuery run showed that plain truncate replaces the table definition with the query's schema, dropping column descriptions and REQUIRED modes and leaving Terraform with drift. A BigQuery test now pins this.
 12. **Sandbox variable in Terraform.** The sandbox forces 60-day expiry on tables and partitions. Datasets declare it (otherwise every plan shows drift) and partitioning is off there, because a partition would expire 60 days after its own date and delete backtest history.
@@ -58,7 +62,11 @@ Where I built something different from the obvious approach, and why. The short 
 15. **Sun-up definition.** An hour counts as daylight when mean output exceeds 0.1% of capacity, not "above zero": the source reported a flat 17 MW through the night of 10 to 11 November 2026.
 16. **Grid points.** Seven prefectural capitals instead of one point; still not capacity-weighted.
 17. **Stale forecast limit.** A run older than 30 hours at the decision time counts as missing.
-18. **Live fetch.** A run the provider has not published yet is not recorded as a hole; only a run still absent 48 hours after issue is.
+18. **Live fetch.** A run the provider has not published yet is not recorded as a hole; only a run still refused (HTTP 400 or 404) 48 hours after issue is. Any other error is retried on the next run.
+19. **Two paths to persistence.** A fallback branch covers late inputs. A failed task needs its own path, or the day has no forecast: `rescue_persistence` runs when anything upstream failed, and the report task turns the run red. The backtest moved beside the forecast so a diagnostic cannot block the bid.
+20. **Tie-break on equal publication time.** Fetch times are whole seconds; versions of a slot with the same `known_at` are ordered by batch id so replays and both engines agree.
+21. **One batch per landed copy.** The batch id includes the fetch stamp, so a file that reverts to earlier content is a new version and a rebuild cannot load a copy twice.
+22. **The decision time is the market close.** Kept at 10:00:00 with `<=`, so the boundary test (09:59 in, 10:01 out) stays exact. A live run needs lead time, so live sees slightly less than the backtest; listed as a limitation.
 
 ## Defects the tests found in my own code
 
@@ -69,6 +77,18 @@ Where I built something different from the obvious approach, and why. The short 
 | `test_challenger_is_scored_on_exactly_the_champions_slices` | Two identical backtests differed by up to 66 MW in a forecast. Parallel `AVG()` over floats differs in the last bit between runs, and unordered rows changed LightGBM's row sampling. | `ORDER BY` in `sql/queries`, integer sums in `sql/tvf/asof_features.sql`. Replays are bit-identical. |
 | `test_every_query_returns_the_same_rows_on_both_engines` | `COUNTIF` over an empty group returns 0 on BigQuery and NULL on DuckDB. | `COALESCE` in the completeness grid. |
 | First CI run of the DAG | `airflow dags test` finished "successful" with zero tasks because the replayed date was before `start_date`. The smoke test asserts on the warehouse, so it failed. | `start_date` set to the first day the archive covers. |
+
+Found in a second review pass before publishing (it found no leakage in the reported numbers; all of these were latent on the real archive):
+
+| Finding | Defect | Fix |
+|:--|:--|:--|
+| Fallback unreachable on failure | The fallback sat behind the branch, and the branch behind the load. A source returning 503, or a failed training task, left no forecast for the day. | Fetch errors no longer fail the load; `rescue_persistence` runs on any failure; the backtest runs beside the forecast. A third CI scenario injects a training failure. |
+| Late first copy back-dated | "Public before go-live" alone chose the modelled time, so an old slot first fetched on 20 Dec was stamped 8 Dec. | The fetch must also fall in the initial download window. `test_first_copy_fetched_after_the_backfill_is_not_back_dated`. |
+| No tie-break | Two files with the same slot, landed in the same second, got the same `known_at`; which one won was arbitrary. 0 such groups in the real archive. | `batch_id DESC` in the three orderings. |
+| Reverted file | A, B, A: the third copy shared a batch id with the first, so it was ignored incrementally and duplicated on a rebuild. | Batch id includes the fetch stamp. |
+| Yen total not repeatable | The price-weighted total moved by 0.000008 yen in 5.8 billion between runs (float sum order). | Whole yen per slot, summed as integers. |
+| Transient errors became holes | Any non-200 for a run older than 48 h was recorded as "provider missing" for good. | Only 400 and 404 are. |
+| Claims stronger than code | The README said every real row was audited, and the DAG comment mentioned an SLA; neither existed in code. | The audit now runs in every backtest; the comment says what the timeouts do and do not do. |
 
 ## Data sources
 
@@ -90,11 +110,13 @@ All accessed 2026-12-12. Nothing downloaded is committed.
 - **Actuals latency:** on 2026-12-12 at 13:44 JST the same-day file (modified 13:42) had the 12:30 slot and not the 13:00 slot, so 12 to 42 minutes; modelled as 1 h after slot end.
 - **Run horizons:** 00 and 12 UTC runs reach 78 h, 18 and 21 UTC runs 39 h (counted from non-null hours in the API responses).
 - **Installed capacity:** the operator's connected-solar figures at four dates; whether AC or DC is not stated on the page I read.
-- **Hourly forecasts to 30-minute slots:** both half-hour slots read the forecast value for the hour that contains them; no interpolation.
+- **Hourly forecasts to 30-minute slots:** both half-hour slots read the value stamped at the end of their hour. For radiation that is the mean of the hour; cloud, temperature and wind are instantaneous end-of-hour values. No interpolation. On the real data the correlation between that radiation value and the actuals peaks at this alignment.
 - **Curtailment:** a slot is curtailed when the published solar curtailment (出力制御量) is above zero.
 - **Small negative night values** in preliminary files (down to -3 MW) are floored to zero, not rejected.
 - **Sandbox facts** (10 GiB storage, 1 TiB of queries a month, 60-day expiry, no DML): https://docs.cloud.google.com/bigquery/docs/sandbox , read 2026-12-12. Paid BigQuery and managed Airflow prices were not verified and are not quoted.
 
 ## Known weak points
 
-See "Limitations" in the README. The three that matter most for trusting the headline number: availability times for the whole backfill are modelled; the history is seven months with no winter in training; and the actuals are today's revision, not the revision of the day.
+See "Limitations" in the README. The ones that matter most for trusting the headline number: availability times for the whole backfill are modelled; the history is seven months with no winter in training; the actuals are today's revision, not the revision of the day; and the backtest cut-off is the gate itself, where a live run would stop a little earlier.
+
+Not verifiable from here: that the weather API serves each run exactly as issued, and that curtailment figures are published with the same delay as output.

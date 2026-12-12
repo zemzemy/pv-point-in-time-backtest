@@ -82,8 +82,11 @@ def fetch_runs(first: date, last: date) -> tuple[int, int, int]:
                 raise RuntimeError(f"giving up on run {issue_time.isoformat()}")
             # A 400 with "run is not available" is an upstream fact, not a failure: land it so
             # the completeness check reports the hole instead of the fetcher hiding it.
-            if response.status_code != 200 and age < MISSING_IS_FINAL_AFTER:
-                print(f"{issue_time:%Y-%m-%dT%H} not available yet, will ask again next run", flush=True)
+            # Anything else (5xx, a proxy error) says nothing about the run, and a run that is
+            # still young may simply not be published yet: ask again next time.
+            absent = response.status_code in (400, 404)
+            if response.status_code != 200 and (not absent or age < MISSING_IS_FINAL_AFTER):
+                print(f"{issue_time:%Y-%m-%dT%H} HTTP {response.status_code}, will ask again next run", flush=True)
                 continue
             note = "" if response.status_code == 200 else "provider_missing_run"
             write_landing(path, response.content, url, response.status_code, note)

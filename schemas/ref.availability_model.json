@@ -16,6 +16,12 @@
     "description": "when this archive started fetching. Events that became available before it were backfilled, so their availability is modelled; everything after is observed"
   },
   {
+    "name": "backfill_until",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "end of the initial download. Only a fetch made by then may take the modelled time; a first copy fetched later is known from its own fetch time"
+  },
+  {
     "name": "evidence",
     "type": "STRING",
     "mode": "REQUIRED"

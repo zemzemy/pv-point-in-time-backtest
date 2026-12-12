@@ -1,5 +1,5 @@
 {
-  "run_id": "day_ahead-20261212T061812Z-656da6",
+  "run_id": "day_ahead-20261212T070106Z-895683",
   "engine": "duckdb",
   "clock": "day_ahead",
   "train_first": "2026-05-14",

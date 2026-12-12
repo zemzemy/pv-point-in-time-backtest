@@ -1,7 +1,7 @@
 # Shadow evaluation: lightgbm_l1 (challenger) vs lightgbm (champion)
 
 ```
-run_id day_ahead-20261212T061812Z-656da6 | engine duckdb | clock day_ahead
+run_id day_ahead-20261212T070106Z-895683 | engine duckdb | clock day_ahead
 test: delivery days 2026-10-17 .. 2026-12-11, 8 walk-forward fold(s)
 both models trained and scored on the same frames; slice fingerprint 9b6f3d32808be608
 ```
