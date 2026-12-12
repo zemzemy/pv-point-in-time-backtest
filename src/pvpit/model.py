@@ -44,6 +44,11 @@ class ModelSpec:
 
     name: str
     overrides: dict[str, object] = field(default_factory=dict)
+    # The columns the model may see. A subset is how `pvpit sensitivity` asks what a group of
+    # inputs is worth.
+    features: tuple[str, ...] = FEATURE_COLUMNS
+    # "lightgbm", or "linear": ordinary least squares, the simplest model that uses a forecast.
+    kind: str = "lightgbm"
 
     @property
     def params(self) -> dict[str, object]:
@@ -55,19 +60,59 @@ CHAMPION = ModelSpec(MODEL_NAME)
 CHALLENGER = ModelSpec("lightgbm_l1", {"objective": "regression_l1"})
 
 
-def _matrix(frame: pd.DataFrame) -> pd.DataFrame:
-    return frame.loc[:, list(FEATURE_COLUMNS)].astype("float64")
+@dataclass(frozen=True)
+class LinearModel:
+    """Intercept plus one coefficient per column. Answers the two calls `predict` makes of a
+    LightGBM booster, so both kinds of model go through the same clipping and night rule."""
+
+    columns: tuple[str, ...]
+    intercept: float
+    coefficients: tuple[float, ...]
+
+    def feature_name(self) -> list[str]:
+        return list(self.columns)
+
+    def predict(self, matrix: pd.DataFrame) -> np.ndarray:
+        values: np.ndarray = self.intercept + matrix.to_numpy(dtype="float64") @ np.asarray(self.coefficients)
+        return values
+
+
+type Trained = lgb.Booster | LinearModel
+
+
+def _matrix(frame: pd.DataFrame, columns: tuple[str, ...] | list[str]) -> pd.DataFrame:
+    return frame.loc[:, list(columns)].astype("float64")
+
+
+def _usable(training: pd.DataFrame, spec: ModelSpec, capacity_mw: float) -> tuple[pd.DataFrame, pd.Series]:
+    usable = training[training["nwp_complete"].astype(bool)]
+    # Target as a share of installed capacity, so a retrain after capacity grows stays comparable.
+    return _matrix(usable, spec.features), usable["label_mw"].astype("float64") / capacity_mw
 
 
 def train(training: pd.DataFrame, spec: ModelSpec = CHAMPION, capacity_mw: float = LATEST_CAPACITY_MW) -> lgb.Booster:
-    usable = training[training["nwp_complete"].astype(bool)]
-    # Target as a share of installed capacity, so a retrain after capacity grows stays comparable.
-    dataset = lgb.Dataset(_matrix(usable), label=usable["label_mw"].astype("float64") / capacity_mw)
-    return lgb.train(spec.params, dataset, num_boost_round=BOOSTING_ROUNDS)
+    matrix, target = _usable(training, spec, capacity_mw)
+    return lgb.train(spec.params, lgb.Dataset(matrix, label=target), num_boost_round=BOOSTING_ROUNDS)
 
 
-def predict(model: lgb.Booster, features: pd.DataFrame, capacity_mw: float = LATEST_CAPACITY_MW) -> pd.Series:
-    raw = np.asarray(model.predict(_matrix(features)), dtype="float64") * capacity_mw
+def fit_linear(training: pd.DataFrame, spec: ModelSpec, capacity_mw: float = LATEST_CAPACITY_MW) -> LinearModel:
+    matrix, target = _usable(training, spec, capacity_mw)
+    keep = matrix.notna().all(axis=1) & target.notna()
+    design = np.column_stack([np.ones(int(keep.sum())), matrix[keep].to_numpy()])
+    solution = np.linalg.lstsq(design, target[keep].to_numpy(), rcond=None)[0]
+    return LinearModel(spec.features, float(solution[0]), tuple(float(value) for value in solution[1:]))
+
+
+def fit(training: pd.DataFrame, spec: ModelSpec = CHAMPION) -> Trained:
+    if spec.kind == "linear":
+        return fit_linear(training, spec)
+    if spec.kind == "lightgbm":
+        return train(training, spec)
+    raise ValueError(f"unknown model kind {spec.kind!r}")
+
+
+def predict(model: Trained, features: pd.DataFrame, capacity_mw: float = LATEST_CAPACITY_MW) -> pd.Series:
+    raw = np.asarray(model.predict(_matrix(features, model.feature_name())), dtype="float64") * capacity_mw
     clipped = np.clip(raw, 0.0, capacity_mw)
     # The sun below the horizon for the whole slot is physics, not something to learn.
     clipped[features["cos_zenith"].to_numpy() <= 0.0] = 0.0

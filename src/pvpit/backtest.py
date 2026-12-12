@@ -8,7 +8,6 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
-import lightgbm as lgb
 import pandas as pd
 
 from pvpit import model as model_lib
@@ -50,7 +49,7 @@ class BacktestResult:
     # Hash of every (slot, decision time, forecast run, freshest input) the run was scored on
     # and of each fold's training cutoff: two runs with the same value saw the same world.
     slice_fingerprint: str = ""
-    last_fold_models: dict[str, lgb.Booster] = field(default_factory=dict)
+    last_fold_models: dict[str, model_lib.Trained] = field(default_factory=dict)
 
 
 def make_folds(test_first: date, test_last: date, fold_days: int | None) -> tuple[Fold, ...]:
@@ -102,7 +101,7 @@ def _rows(features: pd.DataFrame, name: str, value: pd.Series, served_by: pd.Ser
 
 
 def predict_fold(
-    trained: lgb.Booster | None,
+    trained: model_lib.Trained | None,
     features: pd.DataFrame,
     name: str = model_lib.MODEL_NAME,
     with_baselines: bool = True,
@@ -148,7 +147,7 @@ def run_backtest(
     so a comparison between specs can only differ by the model."""
     run_id = f"{clock}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}"
     fingerprint = hashlib.sha256()
-    models: dict[str, lgb.Booster] = {}
+    models: dict[str, model_lib.Trained] = {}
     folds = make_folds(test_first, test_last, fold_days)
     frames: list[pd.DataFrame] = []
     training_rows: list[int] = []
@@ -162,7 +161,7 @@ def run_backtest(
         fingerprint.update(f"{cutoff.isoformat()}|{training_rows[-1]}|".encode())
         fingerprint.update(features[FINGERPRINT_COLUMNS].to_csv(index=False).encode())
         for position, spec in enumerate(specs):
-            models[spec.name] = model_lib.train(training, spec)
+            models[spec.name] = model_lib.fit(training, spec)
             predictions = predict_fold(models[spec.name], features, spec.name, with_baselines=position == 0)
             predictions["train_cutoff"] = cutoff
             frames.append(predictions)

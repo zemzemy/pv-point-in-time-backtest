@@ -96,6 +96,7 @@ class DuckDBEngine:
     def __init__(self, path: str = ":memory:") -> None:
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
         self.con = duckdb.connect(path)
         # BigQuery TIMESTAMP is a UTC instant. Pinning the session zone makes DuckDB's
         # TIMESTAMPTZ arithmetic and casts behave the same way.
@@ -358,12 +359,15 @@ def load_dotenv() -> None:
             os.environ.setdefault(key.strip(), value.strip())
 
 
+def duckdb_path() -> str:
+    return os.environ.get("PVPIT_DUCKDB_PATH", str(data_dir() / "pvpit.duckdb"))
+
+
 def make_engine(kind: str | None = None) -> Engine:
     load_dotenv()
     kind = kind or os.environ.get("PVPIT_ENGINE", "duckdb")
     if kind == "duckdb":
-        path = os.environ.get("PVPIT_DUCKDB_PATH", str(data_dir() / "pvpit.duckdb"))
-        return DuckDBEngine(path)
+        return DuckDBEngine(duckdb_path())
     if kind == "bigquery":
         return BigQueryEngine(os.environ["PVPIT_BQ_PROJECT"])
     raise ValueError(f"unknown engine {kind!r}")

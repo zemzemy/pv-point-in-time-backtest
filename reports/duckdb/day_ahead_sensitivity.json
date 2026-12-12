@@ -1,0 +1,180 @@
+{
+  "run_id": "day_ahead-20261212T115728Z-d463d2",
+  "engine": "duckdb",
+  "clock": "day_ahead",
+  "train_first": "2026-05-14",
+  "test_first": "2026-10-17",
+  "test_last": "2026-12-11",
+  "folds": 8,
+  "fold_days": 7,
+  "capacity_mw": 9960.0,
+  "sun_up_hours_jst": [
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+  ],
+  "slice_fingerprint": "9b6f3d32808be608",
+  "ladder": [
+    {
+      "model": "lightgbm",
+      "sees": "all 24 features (the published model)",
+      "nMAE_potential": 0.045666115958600845,
+      "nRMSE_potential": 0.06597242615145309,
+      "nBias_potential": -5.95835728491485e-05
+    },
+    {
+      "model": "lightgbm_l1",
+      "sees": "all 24 features, trained on absolute error (the challenger)",
+      "nMAE_potential": 0.043782176181012586,
+      "nRMSE_potential": 0.06384625543877233,
+      "nBias_potential": 0.0005792398472595646
+    },
+    {
+      "model": "lightgbm_no_lags",
+      "sees": "without the 4 features built from past output",
+      "nMAE_potential": 0.04458570527577642,
+      "nRMSE_potential": 0.0651472820543367,
+      "nBias_potential": -0.0020299221845289078
+    },
+    {
+      "model": "lightgbm_irradiance",
+      "sees": "forecast irradiance and sun angle only (12 features)",
+      "nMAE_potential": 0.052224399572472345,
+      "nRMSE_potential": 0.0727221519582934,
+      "nBias_potential": -0.026072432383754254
+    },
+    {
+      "model": "lightgbm_ghi_mean",
+      "sees": "mean forecast irradiance only",
+      "nMAE_potential": 0.06425898045067854,
+      "nRMSE_potential": 0.09047441260573315,
+      "nBias_potential": -0.04311769073320389
+    },
+    {
+      "model": "linear_ghi_mean",
+      "sees": "a straight line on mean forecast irradiance",
+      "nMAE_potential": 0.06608180683492465,
+      "nRMSE_potential": 0.09386150140888032,
+      "nBias_potential": -0.04714078073090018
+    },
+    {
+      "model": "climatology",
+      "sees": "no forecast: the usual output for that slot",
+      "nMAE_potential": 0.09588503653280905,
+      "nRMSE_potential": 0.1347125478775212,
+      "nBias_potential": 0.008162198174768617
+    },
+    {
+      "model": "persistence",
+      "sees": "no forecast: the newest published day",
+      "nMAE_potential": 0.1369598523965994,
+      "nRMSE_potential": 0.20198859950156917,
+      "nBias_potential": 0.008457531424398895
+    }
+  ],
+  "linear_fit_last_fold": {
+    "intercept_mw": 41.03000216947474,
+    "slope_mw_per_w_m2": 8.774645438148767
+  },
+  "paired_day_bootstrap": {
+    "draws": 20000,
+    "seed": 7,
+    "comparisons": [
+      {
+        "first": "lightgbm_l1",
+        "second": "lightgbm",
+        "days": 56,
+        "mean_difference": -0.0018839397775882573,
+        "ci95_low": -0.003674312091558841,
+        "ci95_high": -0.00011286026851244253,
+        "days_first_better": 33,
+        "share_of_draws_first_better": 0.9811
+      },
+      {
+        "first": "lightgbm_no_lags",
+        "second": "lightgbm",
+        "days": 56,
+        "mean_difference": -0.0010804106828244315,
+        "ci95_low": -0.0028246793602836853,
+        "ci95_high": 0.000675833459498459,
+        "days_first_better": 33,
+        "share_of_draws_first_better": 0.88875
+      },
+      {
+        "first": "lightgbm",
+        "second": "linear_ghi_mean",
+        "days": 56,
+        "mean_difference": -0.0204156908763238,
+        "ci95_low": -0.030896375347856126,
+        "ci95_high": -0.009658242644910683,
+        "days_first_better": 36,
+        "share_of_draws_first_better": 0.99985
+      },
+      {
+        "first": "lightgbm",
+        "second": "climatology",
+        "days": 56,
+        "mean_difference": -0.05021892057420823,
+        "ci95_low": -0.06597468901746321,
+        "ci95_high": -0.03493238704475585,
+        "days_first_better": 41,
+        "share_of_draws_first_better": 1.0
+      }
+    ]
+  },
+  "latency_what_if": {
+    "restamped_rows": 1362816,
+    "scenarios": [
+      {
+        "lag_minutes": 270,
+        "slice_fingerprint": "9b6f3d32808be608",
+        "nMAE_potential": {
+          "lightgbm": 0.045666115958600845,
+          "persistence": 0.1369598523965994,
+          "climatology": 0.09588503653280905
+        },
+        "run_hour_utc_share": {
+          "00": 0.04017857142857143,
+          "12": 0.22321428571428573,
+          "18": 0.7098214285714286
+        },
+        "slots": 2688,
+        "model_ready_slots": 2616,
+        "median_nwp_lead_hours_sun_up": 32.5
+      },
+      {
+        "lag_minutes": 210,
+        "slice_fingerprint": "fdfc44efb0d2dfca",
+        "nMAE_potential": {
+          "lightgbm": 0.04677943553912681,
+          "persistence": 0.1369598523965994,
+          "climatology": 0.09588503653280905
+        },
+        "run_hour_utc_share": {
+          "00": 0.029017857142857144,
+          "12": 0.12053571428571429,
+          "21": 0.84375
+        },
+        "slots": 2688,
+        "model_ready_slots": 2670,
+        "median_nwp_lead_hours_sun_up": 29.5
+      }
+    ],
+    "what_if_minus_published": {
+      "days": 56,
+      "mean_difference": 0.0011133195805259563,
+      "ci95_low": -0.0025400719228958523,
+      "ci95_high": 0.005181826882418077,
+      "days_first_better": 33,
+      "share_of_draws_first_better": 0.3029
+    }
+  }
+}

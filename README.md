@@ -50,7 +50,7 @@ make test    # leakage, calendar, replay, validation and completeness tests
 make lint    # ruff, ruff format, mypy --strict
 ```
 
-Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make collect` (one pass of the live archive, meant to be scheduled hourly), `make walk-forward`, `make intraday`, `make shadow`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
+Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make collect` (one pass of the live archive, meant to be scheduled hourly), `make walk-forward`, `make intraday`, `make shadow`, `make sensitivity`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
 
 `make demo` runs on DuckDB so it needs no cloud account. The SQL is written once, in BigQuery dialect; DuckDB runs a mechanical translation of the same files. That the two give the same answer is tested, not assumed (see Results).
 
@@ -130,6 +130,8 @@ Curtailment is handled two ways, and both are reported:
 
 The area total has no outage information, so no outage masking is possible at this level; that would need plant data.
 
+`pvpit sensitivity` ([src/pvpit/sensitivity.py](src/pvpit/sensitivity.py)) asks three questions of a backtest: what the same pipeline scores with fewer inputs, down to a straight line on forecast irradiance; whether a difference between two models survives resampling whole days; and what the one-hour margin on forecast availability costs. The last one rewrites availability stamps, which the archive never does, so the command works on a scratch copy of the DuckDB file and throws it away.
+
 ### 8. Airflow DAG with a deadline fallback
 
 [dags/pv_pit_backtest_dag.py](dags/pv_pit_backtest_dag.py), `pv_pit_backtest_dag`, scheduled 09:20 JST:
@@ -155,7 +157,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 ## Leakage tests
 
-`make test` runs 82 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 91 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|
@@ -232,6 +234,45 @@ The same table against potential output (nothing masked) and for the other runs 
 
 Challenger `lightgbm_l1` differs only by `{"objective": "regression_l1"}`. nMAE (potential): champion 4.57%, challenger 4.38%. Decision by the written rule: **promote_challenger** (nMAE gain +4.1% with absolute bias change +0.05% of capacity). Both runs carry slice fingerprint `9b6f3d32808be608` in MLflow.
 
+### Three checks on these numbers
+
+`pvpit sensitivity` reruns the walk-forward test on a scratch copy of the warehouse and asks three questions of the numbers above: sun-up hours, potential view. The first two were scored on the same slices (fingerprint `9b6f3d32808be608`); the third changes the slices on purpose and keeps the delivery days.
+
+**How much of the skill is the weather forecast alone?** Each row is the same pipeline with a different model or fewer inputs.
+
+| model | what it may see | nMAE (potential) | nRMSE (potential) | bias (potential) |
+|:--|:--|--:|--:|--:|
+| lightgbm_l1 | all 24 features, trained on absolute error (the challenger) | 4.38% | 6.38% | 0.06% |
+| lightgbm_no_lags | without the 4 features built from past output | 4.46% | 6.51% | -0.20% |
+| lightgbm | all 24 features (the published model) | 4.57% | 6.60% | -0.01% |
+| lightgbm_irradiance | forecast irradiance and sun angle only (12 features) | 5.22% | 7.27% | -2.61% |
+| lightgbm_ghi_mean | mean forecast irradiance only | 6.43% | 9.05% | -4.31% |
+| linear_ghi_mean | a straight line on mean forecast irradiance | 6.61% | 9.39% | -4.71% |
+| climatology | no forecast: the usual output for that slot | 9.59% | 13.47% | 0.82% |
+| persistence | no forecast: the newest published day | 13.70% | 20.20% | 0.85% |
+
+A straight line on mean forecast irradiance scores 6.61%; the published model 4.57%; the published model without its 4 features built from past output 4.46%.
+
+**Is a difference between two models more than day-to-day noise?** Whole days are resampled, each day's pair of errors kept together.
+
+| first minus second | mean difference (points of capacity) | 95% interval | days first is better | resamples first is better |
+|:--|--:|:--|--:|--:|
+| lightgbm_l1 minus lightgbm | -0.19 | -0.37 to -0.01 | 33 of 56 | 98.1% |
+| lightgbm_no_lags minus lightgbm | -0.11 | -0.28 to +0.07 | 33 of 56 | 88.9% |
+| lightgbm minus linear_ghi_mean | -2.04 | -3.09 to -0.97 | 36 of 56 | 100.0% |
+| lightgbm minus climatology | -5.02 | -6.60 to -3.49 | 41 of 56 | 100.0% |
+
+Negative favours the first model. Challenger minus champion is -0.19 points of capacity, with an interval from -0.37 to -0.01; the challenger was the better model on 33 of 56 days.
+
+**What does the one-hour margin on forecast availability cost?** The second row restamps the scratch copy as if a run were usable at the measured latency, with no margin.
+
+| forecast run usable after | lightgbm nMAE (potential) | share of slots on the 21 UTC run | share of slots on the 18 UTC run | share of slots on the 12 UTC run | share of slots on the 00 UTC run | model-ready slots | median forecast lead, sun-up |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| 4 h 30 | 4.57% | 0.0% | 71.0% | 22.3% | 4.0% | 2616 of 2688 | 32.5 h |
+| 3 h 30 | 4.68% | 84.4% | 0.0% | 12.1% | 2.9% | 2670 of 2688 | 29.5 h |
+
+Without the margin the 21 UTC run serves 84.4% of all slots (as published: 0.0%). Second row minus first, paired by day: +0.11 points of capacity, 95% interval -0.25 to +0.52.
+
 ### Same SQL on BigQuery
 
 The same two day-ahead runs on live BigQuery (day_ahead_single_split, day_ahead_walk_forward) were scored on the same slices (identical slice fingerprints) and every per-slot metric agrees with the DuckDB run to within 1.7e-16. A full build plus the single-split backtest took 26 query jobs and scanned 1.18 GB.
@@ -248,8 +289,8 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 - **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified. Adding a newer figure changes the normalisation and the model's target scaling, so a replay is exact only for a fixed capacity table.
 - **The backtest gate is the market close itself.** The decision time is 10:00:00 and the rule is `<=`. A live run starts at 09:20 and a bid needs lead time, so live sees slightly less than the backtest. With the modelled one-hour lag, the 08:30 slot of D-1 counts as known at exactly 10:00 in the backfill: one early-morning slot a day, used by persistence and the lag features. A production system sets the data cut-off ahead of the gate.
 - **Coarse weather input.** Seven grid points at prefectural capitals, not weighted by where the panels are. Hourly forecasts are applied to both half-hour slots without interpolation: radiation is the mean of the hour, the other variables are end-of-hour values, and the clear-sky ratio divides an hourly mean by a half-hour sun position, so it is jagged at low sun.
-- **Untuned point forecast.** Fixed hyperparameters, no probabilistic output.
-- **The promotion decision used the test window.** The shadow comparison and the reported test window are the same 56 days, so those days are not an unbiased estimate for the promoted challenger.
+- **Untuned point forecast.** Fixed hyperparameters, no probabilistic output. The feature ladder in Results shows no measurable benefit from the features built from past output on this window: without them the score is slightly better, and the interval of the difference includes zero. I left the published model as it is, because dropping them now would be choosing features on the test window.
+- **The promotion decision used the test window.** The shadow comparison and the reported test window are the same 56 days, so those days are not an unbiased estimate for the promoted challenger. The paired day bootstrap in Results puts its lead only just clear of zero. The written rule looks at the point estimate alone; I read the result as a reason to keep the challenger in shadow on new days, and the rule should ask for the interval too.
 - **Price weighting is a proxy.** Errors are valued at the day-ahead area price as if the whole area were one balancing group. Real cost depends on imbalance prices, which are not ingested.
 - **The intraday run changes only the clock.** It uses the newest forecast run and same-slot history available one hour before delivery, but not the last few observed slots as features, and its persistence baseline is same-slot, not latest-observation. It understates what an intraday model can do.
 - **What was not run.** Docker is not installed on my machine, so the Compose stack (Airflow, MLflow) is verified in GitHub Actions only, with `airflow dags test` on a simulated archive; the scheduler was not left running for days, and the live-fetch path inside Airflow was not run (its error handling is unit-tested). The DAG runs the DuckDB engine; the BigQuery engine was run from the command line. The Terraform budget and GitHub OIDC resources pass `validate` but were not applied.
@@ -284,6 +325,7 @@ What review caught, each fixed with a test ([CLAIMS.md](CLAIMS.md) has the full 
 
 - Before publishing: a late re-download that was back-dated, a label embargo that a fetch-time heuristic broke, two identical backtests that disagreed by up to 66 MW, and a failed task that left the day without a forecast.
 - After publishing: history and live operation stamped availability by different rules, so a live gate could have served a forecast run that no training row used.
+- Also after publishing: three questions the results could not answer (what a straight line on irradiance scores, whether the challenger's lead is more than noise, what the availability margin costs). They became `pvpit sensitivity`, and the answers are in Results.
 
 About the commit history: I worked locally and recorded the first version as eleven commits at once, so they share a timestamp. The first CI runs, including one that failed, are in the private repository I developed in. This public repository is a clean copy made the same day, because the working one held personal notes.
 
@@ -292,9 +334,9 @@ About the commit history: I worked locally and recorded the first version as ele
 ```
 sql/tvf/          the as-of join (the only place time rules live)
 sql/ingest/       availability stamping        sql/validate/   quarantine rules
-sql/checks/       completeness grid, gate      sql/eval/       per-slot metrics, price weighting
+sql/checks/       completeness grid, gate      sql/eval/       per-slot and per-day metrics, price weighting
 schemas/          table definitions, shared by Terraform and the local engine
-src/pvpit/        engine (DuckDB / BigQuery), ingest, features, model, backtest, shadow, CLI
+src/pvpit/        engine (DuckDB / BigQuery), ingest, features, model, backtest, shadow, sensitivity, CLI
 dags/             the Airflow DAG              docker/         Compose stack and smoke tests
 infra/            Terraform                    tests/          the test suites
 reports/          outputs of the real runs     scripts/        README results renderer

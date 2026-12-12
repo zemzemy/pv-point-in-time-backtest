@@ -6,13 +6,15 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 
 from pvpit import backtest, daily, pipeline, report, synthetic
-from pvpit.config import data_dir, landing_dir, repo_root
-from pvpit.engine import Engine, make_engine, sql_text
+from pvpit.config import NWP_MEASURED_LATENCY, data_dir, landing_dir, repo_root
+from pvpit.engine import Engine, duckdb_path, load_dotenv, make_engine, sql_text
 from pvpit.frames import to_date
 from pvpit.ingest.parse import JST_OFFSET
 from pvpit.seeds import LATEST_CAPACITY_MW
@@ -203,6 +205,28 @@ def run_collect(engine_kind: str | None, full: bool, auto: bool) -> int:
     return code
 
 
+def run_sensitivity(clock: str, test_days: int, fold_days: int, lag_minutes: int) -> int:
+    """`pvpit sensitivity`: works on a throwaway copy, so the warehouse file is only read."""
+    from pvpit import sensitivity
+
+    load_dotenv()
+    with tempfile.TemporaryDirectory(prefix="pvpit-sensitivity-") as scratch:
+        engine = sensitivity.scratch_copy(Path(duckdb_path()), Path(scratch))
+        try:
+            windows = default_windows(engine, clock, test_days)
+            outcome = sensitivity.run(engine, clock, *windows, fold_days, timedelta(minutes=lag_minutes))
+        finally:
+            engine.con.close()
+    _say("sensitivity", outcome.report_markdown)
+    out_dir = repo_root() / "reports" / "duckdb"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"{clock}_sensitivity.md").write_text(outcome.report_markdown + "\n", encoding="utf-8", newline="\n")
+    (out_dir / f"{clock}_sensitivity.json").write_text(
+        json.dumps(outcome.summary, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pvpit", description=__doc__)
     parser.add_argument("--engine", choices=["duckdb", "bigquery"], default=None)
@@ -226,6 +250,18 @@ def main(argv: list[str] | None = None) -> int:
     shadow_cmd.add_argument("--clock", default="day_ahead", choices=["day_ahead", "intraday"])
     shadow_cmd.add_argument("--test-days", type=int, default=56)
     shadow_cmd.add_argument("--fold-days", type=int, default=7)
+    sens = sub.add_parser(
+        "sensitivity", help="feature ladder, paired day bootstrap and latency what-if, on a scratch copy (DuckDB)"
+    )
+    sens.add_argument("--clock", default="day_ahead", choices=["day_ahead", "intraday"])
+    sens.add_argument("--test-days", type=int, default=56)
+    sens.add_argument("--fold-days", type=int, default=7)
+    sens.add_argument(
+        "--lag-minutes",
+        type=int,
+        default=int(NWP_MEASURED_LATENCY.total_seconds() // 60),
+        help="what-if: minutes after issue time at which a forecast run counts as usable",
+    )
     collect_cmd = sub.add_parser("collect", help="one pass of the live archive: fetch what is new, then load it")
     collect_cmd.add_argument("--full", action="store_true", help="also re-read every monthly file and the prices")
     collect_cmd.add_argument("--auto", action="store_true", help="full once per JST day from 09:00, light otherwise")
@@ -243,6 +279,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "collect":
         return run_collect(args.engine, args.full, args.auto)
+    if args.command == "sensitivity":
+        load_dotenv()
+        if (args.engine or os.environ.get("PVPIT_ENGINE", "duckdb")) != "duckdb":
+            parser.error("sensitivity rewrites availability stamps on a scratch copy, so it runs on DuckDB only")
+        return run_sensitivity(args.clock, args.test_days, args.fold_days, args.lag_minutes)
     engine = make_engine(args.engine)
     if args.command == "step":
         print(json.dumps(run_step(engine, args.name, args.delivery_date), default=str))

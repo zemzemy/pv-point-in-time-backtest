@@ -98,6 +98,47 @@ def parity() -> str:
     )
 
 
+def sensitivity() -> str:
+    """Three checks on the walk-forward numbers. Refuses to render if they were scored on
+    other slices than the walk-forward report above them."""
+    from pvpit import sensitivity as checks
+
+    summary = load("duckdb", "day_ahead_sensitivity")
+    walk = load("duckdb", "day_ahead_walk_forward")
+    scenarios = summary["latency_what_if"]["scenarios"]  # type: ignore[index]
+    for fingerprint in (summary["slice_fingerprint"], scenarios[0]["slice_fingerprint"]):
+        if fingerprint != walk["slice_fingerprint"]:
+            raise SystemExit("day_ahead_sensitivity was scored on other slices than day_ahead_walk_forward")
+    ladder = {row["model"]: row for row in summary["ladder"]}  # type: ignore[union-attr]
+    challenger = summary["paired_day_bootstrap"]["comparisons"][0]  # type: ignore[index]
+    published, what_if = scenarios
+    return "\n\n".join(
+        [
+            "`pvpit sensitivity` reruns the walk-forward test on a scratch copy of the warehouse and asks three "
+            f"questions of the numbers above: sun-up hours, potential view. The first two were scored on the same "
+            f"slices (fingerprint `{summary['slice_fingerprint']}`); the third changes the slices on purpose and "
+            f"keeps the delivery days.",
+            "**How much of the skill is the weather forecast alone?** Each row is the same pipeline with a "
+            "different model or fewer inputs.\n\n" + checks.ladder_table(summary),  # type: ignore[arg-type]
+            f"A straight line on mean forecast irradiance scores {pct(ladder['linear_ghi_mean']['nMAE_potential'])}; "
+            f"the published model {pct(ladder['lightgbm']['nMAE_potential'])}; the published model without its "
+            f"{len(checks.LAG_FEATURES)} features built from past output "
+            f"{pct(ladder['lightgbm_no_lags']['nMAE_potential'])}.",
+            "**Is a difference between two models more than day-to-day noise?** Whole days are resampled, each "
+            "day's pair of errors kept together.\n\n" + checks.bootstrap_table(summary),  # type: ignore[arg-type]
+            f"Negative favours the first model. Challenger minus champion is "
+            f"{challenger['mean_difference'] * 100:+.2f} points of capacity, with an interval from "
+            f"{challenger['ci95_low'] * 100:+.2f} to {challenger['ci95_high'] * 100:+.2f}; the challenger was the "
+            f"better model on {challenger['days_first_better']} of {challenger['days']} days.",
+            "**What does the one-hour margin on forecast availability cost?** The second row restamps the scratch "
+            "copy as if a run were usable at the measured latency, with no margin.\n\n" + checks.latency_table(summary),  # type: ignore[arg-type]
+            f"Without the margin the 21 UTC run serves {what_if['run_hour_utc_share'].get('21', 0.0):.1%} of all slots "
+            f"(as published: {published['run_hour_utc_share'].get('21', 0.0):.1%}). "
+            + checks.latency_sentence(summary),  # type: ignore[arg-type]
+        ]
+    )
+
+
 def render() -> str:
     walk = load("duckdb", "day_ahead_walk_forward")
     shadow = load("duckdb", "day_ahead_shadow")
@@ -131,6 +172,7 @@ def render() -> str:
         f"challenger {pct(metrics[shadow['challenger']]['nMAE_potential'])}. "  # type: ignore[index]
         f"Decision by the written rule: **{shadow['decision']}** ({shadow['reason']}). "
         f"Both runs carry slice fingerprint `{shadow['slice_fingerprint']}` in MLflow.",
+        "### Three checks on these numbers\n\n" + sensitivity(),
         "### Same SQL on BigQuery\n\n" + parity(),
     ]
     return "\n\n".join(parts)

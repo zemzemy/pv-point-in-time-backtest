@@ -29,6 +29,7 @@ Environments:
 | Budget alert and GitHub OIDC resources | `infra/budget.tf`, `infra/ci_identity.tf`, both behind variables defaulting to `false` | validate only | **ready for apply, not applied** (no billing account; CI needs no cloud access) | validate only |
 | `maximum_bytes_billed` on every job | `BigQueryEngine._job_config`, cap 2 GB | n/a | ran: 26 query jobs, 1.18 GB scanned for build + single split; 31 jobs, 1.92 GB for build + walk-forward. Load jobs have no such setting | n/a |
 | Walk-forward backtest (stretch 1) | `pvpit backtest --fold-days 7`, 8 folds, training rows 7,458 to 9,780 | ran | ran | simulated data |
+| Feature ladder, paired day bootstrap, latency what-if | `src/pvpit/sensitivity.py`, `tests/test_sensitivity.py` (8 tests), `reports/duckdb/day_ahead_sensitivity.*`; same slice fingerprint as the walk-forward report, checked when the README is rendered | ran, real data, on a scratch copy of the 12 December archive (added after publishing) | not run: it rewrites stamps on a copy, DuckDB only | tests only, simulated data |
 | MLflow champion vs challenger (stretch 2) | `src/pvpit/shadow.py`, `reports/duckdb/day_ahead_shadow.*`; registry aliases set | ran, real data, SQLite store | not run | ran against the MLflow server container, simulated data |
 | Price-weighted error (stretch 3) | `sql/eval/price_weighted.sql`, hand-arithmetic test | ran, real prices | ran | test |
 | Second decision clock (stretch 4) | `p_clock = 'intraday'`, `reports/duckdb/intraday_walk_forward.*` | ran | parity test covers both clocks | tests |

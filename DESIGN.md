@@ -28,7 +28,7 @@ Before building I wrote down the obvious way to do each part and looked for wher
 
 ## The `available_at` model
 
-Forecast runs: issue time + 4 h 30 min (3 h 30 min measured from the provider's metadata on 2026-12-12, plus a 1 h margin; erring late costs freshness, erring early is leakage). Actuals: slot end + 1 h (12 to 42 min observed). These apply only to data that was public before the archive went live. From then on a row counts from its fetch time or from the modelled time, whichever is later. The fetch time itself is kept, so the modelled values can be checked against observed ones as they accumulate. Changing the model is then a deliberate step: a new backtest and a retrain, not a side effect of how early a fetch happened to run.
+Forecast runs: issue time + 4 h 30 min (3 h 30 min measured from the provider's metadata on 2026-12-12, plus a 1 h margin; erring late costs freshness, erring early is leakage). Actuals: slot end + 1 h (12 to 42 min observed). These apply only to data that was public before the archive went live. From then on a row counts from its fetch time or from the modelled time, whichever is later. The fetch time itself is kept, so the modelled values can be checked against observed ones as they accumulate. Changing the model is then a deliberate step: a new backtest and a retrain, not a side effect of how early a fetch happened to run. `pvpit sensitivity` runs that backtest ahead of time on a scratch copy: it restamps the forecast rows to the measured latency with no margin and scores the same delivery days (README, Results).
 
 ## Split strategy
 
