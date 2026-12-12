@@ -2,7 +2,7 @@
 
 Point-in-time replay and backtest for day-ahead solar generation forecasts in the Tohoku area of Japan.
 
-I'm an MLOps engineer who builds point-in-time replay and release systems for production AI. I spent eleven years at a weather company working closely with forecasters and ML engineers. BigQuery and Terraform are standard tools where I work, and our pipelines follow the same model as Airflow. This project puts my own hands on that exact stack (Airflow DAGs, BigQuery SQL, Terraform on GCP, MLflow) and on training a forecasting model, applied to the problem the role is about: renewable generation forecasting for the Japanese day-ahead market.
+I'm an MLOps engineer who builds point-in-time replay and release systems for production AI. I spent eleven years at a weather company working closely with forecasters and ML engineers. BigQuery and Terraform are standard tools where I work, and our pipelines follow the same model as Airflow. This project puts my own hands on that exact stack (Airflow DAGs, BigQuery SQL, Terraform on GCP, MLflow) and on training a forecasting model, applied to a problem I want to work on: renewable generation forecasting for the Japanese day-ahead market.
 
 **This is a personal project built in December 2026. It is not a production system.** It uses public data only. Every number below was produced by the code in this repository; [CLAIMS.md](CLAIMS.md) says what ran where and what did not run.
 
