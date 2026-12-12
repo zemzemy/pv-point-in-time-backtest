@@ -1,0 +1,34 @@
+[
+  {
+    "dataset": "core",
+    "name": "asof_features",
+    "file": "sql/tvf/asof_features.sql",
+    "description": "The only place features are read: every input must satisfy available_at/known_at <= decision_ts.",
+    "arguments": [
+      {
+        "name": "p_first_delivery_date",
+        "type": "DATE"
+      },
+      {
+        "name": "p_last_delivery_date",
+        "type": "DATE"
+      },
+      {
+        "name": "p_clock",
+        "type": "STRING"
+      }
+    ]
+  },
+  {
+    "dataset": "core",
+    "name": "labels_asof",
+    "file": "sql/tvf/labels_asof.sql",
+    "description": "Latest version of each actual known at p_label_cutoff.",
+    "arguments": [
+      {
+        "name": "p_label_cutoff",
+        "type": "TIMESTAMP"
+      }
+    ]
+  }
+]
