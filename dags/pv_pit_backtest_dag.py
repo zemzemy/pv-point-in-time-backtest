@@ -51,7 +51,9 @@ with DAG(
     description="Point-in-time PV pipeline: ingest, validate, as-of features, train, backtest, forecast",
     # 09:20 JST leaves 40 minutes before the gate; the SLA below is what protects the bid.
     schedule="20 9 * * *",
-    start_date=pendulum.datetime(2026, 12, 1, tz=JST),
+    # The first day the forecast archive covers. Airflow creates no tasks for a logical date
+    # before this, so it also bounds how far back a replay can go.
+    start_date=pendulum.datetime(2026, 5, 13, tz=JST),
     catchup=False,
     max_active_runs=1,
     default_args={"retries": 1, "retry_delay": timedelta(minutes=2)},
