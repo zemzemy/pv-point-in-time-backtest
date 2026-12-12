@@ -1,0 +1,65 @@
+[
+  {
+    "name": "batch_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "model",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "location_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "issue_time",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "model initialisation time, from the provider's run= parameter"
+  },
+  {
+    "name": "valid_time",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "variable",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "value",
+    "type": "FLOAT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "available_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "earliest time a decision may use this row"
+  },
+  {
+    "name": "availability_basis",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "observed (fetched live) | observed_refetch (later copy of a run already held) | modelled (first copy, backfill: issue_time + lag)"
+  },
+  {
+    "name": "fetched_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "ingested_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

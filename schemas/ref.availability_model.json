@@ -1,0 +1,23 @@
+[
+  {
+    "name": "feed",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "modelled_lag_minutes",
+    "type": "INT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "live_since",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "when this archive started fetching. Events that became available before it were backfilled, so their availability is modelled; everything after is observed"
+  },
+  {
+    "name": "evidence",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  }
+]

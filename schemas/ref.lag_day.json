@@ -1,0 +1,7 @@
+[
+  {
+    "name": "lag_days",
+    "type": "INT64",
+    "mode": "REQUIRED"
+  }
+]

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "area",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "slot_start",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "solar_mw",
+    "type": "FLOAT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "solar_curtailed_mw",
+    "type": "FLOAT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "solar_potential_mw",
+    "type": "FLOAT64",
+    "mode": "REQUIRED",
+    "description": "metered + curtailed: what the weather would have produced"
+  },
+  {
+    "name": "is_curtailed",
+    "type": "BOOL",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "demand_mw",
+    "type": "FLOAT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "wind_mw",
+    "type": "FLOAT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "known_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "knowledge_basis",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "batch_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "name": "location_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "prefecture",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "latitude",
+    "type": "FLOAT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "longitude",
+    "type": "FLOAT64",
+    "mode": "REQUIRED"
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "measure",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "min_value",
+    "type": "FLOAT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "max_value",
+    "type": "FLOAT64",
+    "mode": "REQUIRED"
+  }
+]

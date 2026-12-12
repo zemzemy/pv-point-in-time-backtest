@@ -1,0 +1,12 @@
+[
+  {
+    "name": "run_hour_utc",
+    "type": "INT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "horizon_hours",
+    "type": "INT64",
+    "mode": "REQUIRED"
+  }
+]

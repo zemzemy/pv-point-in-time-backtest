@@ -1,0 +1,8 @@
+[
+  {
+    "name": "offset_days",
+    "type": "INT64",
+    "mode": "REQUIRED",
+    "description": "whole days back: 365*k +/- 15"
+  }
+]

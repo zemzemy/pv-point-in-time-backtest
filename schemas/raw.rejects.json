@@ -1,0 +1,32 @@
+[
+  {
+    "name": "batch_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "source_table",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "row_key",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "rule",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "detail",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "rejected_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

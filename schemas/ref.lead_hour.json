@@ -1,0 +1,7 @@
+[
+  {
+    "name": "lead_hour",
+    "type": "INT64",
+    "mode": "REQUIRED"
+  }
+]

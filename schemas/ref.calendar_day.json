@@ -1,0 +1,7 @@
+[
+  {
+    "name": "calendar_date",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  }
+]

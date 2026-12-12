@@ -1,0 +1,22 @@
+[
+  {
+    "name": "batch_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "row_count",
+    "type": "INT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "reject_count",
+    "type": "INT64",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "validated_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]
