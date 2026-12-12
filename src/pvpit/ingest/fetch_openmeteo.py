@@ -47,6 +47,11 @@ def issue_times(first: date, last: date) -> Iterator[datetime]:
         day += timedelta(days=1)
 
 
+# A run the provider still does not have two days after issue is recorded as a hole. Before
+# that, "not available" just means "not yet", and recording it would hide the run for good.
+MISSING_IS_FINAL_AFTER = timedelta(hours=48)
+
+
 def fetch_runs(first: date, last: date) -> tuple[int, int, int]:
     """Returns (fetched, already_landed, provider_missing)."""
     fetched = skipped = missing = 0
@@ -55,6 +60,9 @@ def fetch_runs(first: date, last: date) -> tuple[int, int, int]:
             path = run_path(issue_time)
             if is_landed(path):
                 skipped += 1
+                continue
+            age = datetime.now(UTC) - issue_time
+            if age < config.NWP_MEASURED_LATENCY:
                 continue
             url = run_url(issue_time)
             started = time.monotonic()
@@ -74,6 +82,9 @@ def fetch_runs(first: date, last: date) -> tuple[int, int, int]:
                 raise RuntimeError(f"giving up on run {issue_time.isoformat()}")
             # A 400 with "run is not available" is an upstream fact, not a failure: land it so
             # the completeness check reports the hole instead of the fetcher hiding it.
+            if response.status_code != 200 and age < MISSING_IS_FINAL_AFTER:
+                print(f"{issue_time:%Y-%m-%dT%H} not available yet, will ask again next run", flush=True)
+                continue
             note = "" if response.status_code == 200 else "provider_missing_run"
             write_landing(path, response.content, url, response.status_code, note)
             if response.status_code == 200:

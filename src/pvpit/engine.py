@@ -200,6 +200,9 @@ class BigQueryEngine:
         self.location = location
         self.prefix = dataset_prefix
         self.client = bigquery.Client(project=project, location=location, credentials=_credentials())
+        self.query_jobs = 0
+        self.bytes_processed = 0
+        self.bytes_billed = 0
 
     def _dataset(self, dataset: str) -> str:
         return f"{self.prefix}{dataset}"
@@ -273,9 +276,24 @@ class BigQueryEngine:
                 f"{self.project}.{self._dataset(dataset)}", delete_contents=True, not_found_ok=True
             )
 
+    def _account(self, job: Any) -> None:
+        self.query_jobs += 1
+        self.bytes_processed += int(job.total_bytes_processed or 0)
+        self.bytes_billed += int(job.total_bytes_billed or 0)
+
+    def usage(self) -> dict[str, int]:
+        """What this process has asked BigQuery to scan so far: the basis of the cost claim."""
+        return {
+            "query_jobs": self.query_jobs,
+            "bytes_processed": self.bytes_processed,
+            "bytes_billed": self.bytes_billed,
+            "max_bytes_billed_per_job": MAX_BYTES_BILLED,
+        }
+
     def query(self, sql: str, params: Params | None = None) -> pd.DataFrame:
         job = self.client.query(self._rewrite(sql), job_config=self._job_config(params))
         frame: pd.DataFrame = job.result().to_dataframe(create_bqstorage_client=False)
+        self._account(job)
         return frame
 
     def _load(self, table: str, frame: pd.DataFrame, disposition: str) -> int:
@@ -297,6 +315,7 @@ class BigQueryEngine:
         config = self._job_config(params, destination=self._table_id(table), write_disposition=disposition)
         job = self.client.query(self._rewrite(sql), job_config=config)
         job.result()
+        self._account(job)
         destination = self.client.get_table(self._table_id(table))
         return int(destination.num_rows or 0)
 

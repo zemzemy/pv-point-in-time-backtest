@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import UTC, date, datetime, timedelta
 
@@ -108,6 +109,10 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
         "overall_sun_up": json.loads(sun_up.to_json(orient="records")),
         "price_weighted": json.loads(priced.to_json(orient="records")) if has_prices else [],
     }
+    usage = getattr(engine, "usage", None)
+    if callable(usage):
+        summary["warehouse_usage_so_far"] = usage()
+        _say("BigQuery usage so far in this process", json.dumps(usage()))
     (out_dir / f"{stem}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
 
@@ -115,7 +120,9 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
 def run_step(engine: Engine, name: str, delivery_date: date) -> dict[str, object]:
     if name == "ingest":
         pipeline.step_setup(engine)
-        return dict(pipeline.step_load(engine))
+        # Off by default so tests and replays of past dates never touch the network.
+        fetched = daily.fetch_latest() if os.environ.get("PVPIT_FETCH") == "1" else "skipped (PVPIT_FETCH != 1)"
+        return {"fetched": fetched, **pipeline.step_load(engine)}
     if name == "validate":
         return dict(pipeline.step_validate(engine))
     if name == "transform":

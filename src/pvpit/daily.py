@@ -18,8 +18,20 @@ from pvpit.config import data_dir
 from pvpit.engine import Engine, sql_text
 from pvpit.features import load_features, load_training_set
 from pvpit.frames import to_date
+from pvpit.ingest import fetch_jepx, fetch_openmeteo, fetch_tohoku
 
 CLOCK = "day_ahead"
+
+
+def fetch_latest() -> dict[str, object]:
+    """Download what the sources have published since the last run."""
+    now = datetime.now(UTC)
+    fetched, _, missing = fetch_openmeteo.fetch_runs((now - timedelta(days=3)).date(), now.date())
+    return {
+        "actuals": fetch_tohoku.fetch_all((now + timedelta(hours=9)).date()),
+        "nwp": {"fetched": fetched, "provider_missing": missing},
+        "prices": fetch_jepx.fetch_all(now.date()),
+    }
 
 
 def model_path(delivery_date: date) -> Path:
