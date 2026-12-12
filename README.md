@@ -50,7 +50,7 @@ make test    # leakage, calendar, replay, validation and completeness tests
 make lint    # ruff, ruff format, mypy --strict
 ```
 
-Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make walk-forward`, `make intraday`, `make shadow`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
+Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make collect` (one pass of the live archive, meant to be scheduled hourly), `make walk-forward`, `make intraday`, `make shadow`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
 
 `make demo` runs on DuckDB so it needs no cloud account. The SQL is written once, in BigQuery dialect; DuckDB runs a mechanical translation of the same files. That the two give the same answer is tested, not assumed (see Results).
 
@@ -237,7 +237,7 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 ## Limitations
 
 - **Short history.** True as-issued forecast runs for this model exist only from 2026-05-12. Training covers late spring to autumn; the test window is 17 October to 11 December. There is no full seasonal cycle and no snow season in training.
-- **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times.
+- **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times: `pvpit collect` has run hourly on my PC since 12 December 2026 (new forecast runs and the same-day actuals every hour, everything else once a day), so the first observed rows exist, but far too few to check the model against yet.
 - **Actuals are preliminary values as of the download.** The operator's earlier revisions cannot be recovered. For the backfilled period the replay reproduces *timing*, not the revision state on the day.
 - **Area total only.** No plant data, so no outage masking. "Potential" output relies on the operator's published curtailment estimate. On 10 and 11 November 2026 the source reported a flat 17 MW through the night; it is kept as published.
 - **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified. Adding a newer figure changes the normalisation and the model's target scaling, so a replay is exact only for a fixed capacity table.

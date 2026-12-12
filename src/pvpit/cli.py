@@ -11,9 +11,10 @@ from datetime import UTC, date, datetime, timedelta
 import pandas as pd
 
 from pvpit import backtest, daily, pipeline, report, synthetic
-from pvpit.config import landing_dir, repo_root
+from pvpit.config import data_dir, landing_dir, repo_root
 from pvpit.engine import Engine, make_engine, sql_text
 from pvpit.frames import to_date
+from pvpit.ingest.parse import JST_OFFSET
 from pvpit.seeds import LATEST_CAPACITY_MW
 
 STEPS = ["ingest", "validate", "transform", "completeness", "gate", "train", "backtest", "forecast", "fallback"]
@@ -161,6 +162,47 @@ def run_step(engine: Engine, name: str, delivery_date: date) -> dict[str, object
     raise ValueError(name)
 
 
+def collect(engine: Engine, full: bool) -> dict[str, object]:
+    """One pass of the live archive: fetch, load, validate, transform, completeness check."""
+    pipeline.step_setup(engine)
+    fetched = daily.fetch_latest() if full else daily.fetch_recent()
+    return {
+        "mode": "full" if full else "recent",
+        "fetched": fetched,
+        "loaded": pipeline.step_load(engine),
+        "validated": dict(pipeline.step_validate(engine)),
+        "transformed": dict(pipeline.step_transform(engine)),
+        "completeness": run_step(engine, "completeness", datetime.now(UTC).date()),
+    }
+
+
+def run_collect(engine_kind: str | None, full: bool, auto: bool) -> int:
+    """`pvpit collect`, built to be run by a scheduler with nobody watching: the outcome of
+    every pass, including a failure, is one JSON line in data/collect_log.jsonl."""
+    now = datetime.now(UTC)
+    state_path = data_dir() / "collect_last_full.txt"
+    do_full = full or (auto and daily.full_fetch_due(now, state_path))
+    record: dict[str, object] = {"started_at": now.isoformat(timespec="seconds")}
+    try:
+        record.update(collect(make_engine(engine_kind), do_full))
+        code = 0
+    except Exception as exc:
+        record["error"] = repr(exc)
+        code = 1
+    record["finished_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    fetched = record.get("fetched")
+    sources_ok = isinstance(fetched, dict) and not any(isinstance(v, dict) and "error" in v for v in fetched.values())
+    data_dir().mkdir(parents=True, exist_ok=True)
+    # Only a full pass in which every source answered counts: otherwise the next hour tries again.
+    if code == 0 and do_full and sources_ok:
+        state_path.write_text(str((now + JST_OFFSET).date()) + "\n", encoding="utf-8", newline="\n")
+    line = json.dumps(record, default=str)
+    with (data_dir() / "collect_log.jsonl").open("a", encoding="utf-8", newline="\n") as log:
+        log.write(line + "\n")
+    print(line)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pvpit", description=__doc__)
     parser.add_argument("--engine", choices=["duckdb", "bigquery"], default=None)
@@ -181,6 +223,9 @@ def main(argv: list[str] | None = None) -> int:
     shadow_cmd.add_argument("--clock", default="day_ahead", choices=["day_ahead", "intraday"])
     shadow_cmd.add_argument("--test-days", type=int, default=56)
     shadow_cmd.add_argument("--fold-days", type=int, default=7)
+    collect_cmd = sub.add_parser("collect", help="one pass of the live archive: fetch what is new, then load it")
+    collect_cmd.add_argument("--full", action="store_true", help="also re-read every monthly file and the prices")
+    collect_cmd.add_argument("--auto", action="store_true", help="full once per JST day from 09:00, light otherwise")
     synth = sub.add_parser("synth", help="write a synthetic landing zone (CI and the Airflow demo)")
     synth.add_argument("--first", type=date.fromisoformat, required=True)
     synth.add_argument("--last", type=date.fromisoformat, required=True)
@@ -193,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         files = synthetic.build_archive(landing_dir(), args.first, args.last, skip_runs=skipped)
         print(json.dumps({"files": files, "landing": str(landing_dir())}))
         return 0
+    if args.command == "collect":
+        return run_collect(args.engine, args.full, args.auto)
     engine = make_engine(args.engine)
     if args.command == "step":
         print(json.dumps(run_step(engine, args.name, args.delivery_date), default=str))

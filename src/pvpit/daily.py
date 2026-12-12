@@ -23,6 +23,7 @@ from pvpit.engine import Engine, sql_text
 from pvpit.features import load_features, load_training_set
 from pvpit.frames import to_date
 from pvpit.ingest import fetch_jepx, fetch_openmeteo, fetch_tohoku
+from pvpit.ingest.parse import JST_OFFSET
 
 CLOCK = "day_ahead"
 
@@ -52,6 +53,30 @@ def fetch_latest() -> dict[str, object]:
         "nwp": _attempt("nwp", lambda: _fetch_nwp(now)),
         "prices": _attempt("prices", lambda: fetch_jepx.fetch_all(now.date())),
     }
+
+
+def fetch_recent() -> dict[str, object]:
+    """The light fetch, for polling every hour: new forecast runs and the same-day actuals
+    files (yesterday's too, because its last slots are published after midnight)."""
+    now = datetime.now(UTC)
+    today_jst = (now + JST_OFFSET).date()
+    return {
+        "actuals": _attempt("actuals", lambda: fetch_tohoku.fetch_realtime([today_jst - timedelta(days=1), today_jst])),
+        "nwp": _attempt("nwp", lambda: _fetch_nwp(now)),
+    }
+
+
+FULL_FETCH_FROM_HOUR_JST = 9
+
+
+def full_fetch_due(now: datetime, state_path: Path) -> bool:
+    """One full fetch per JST day, from 09:00, in time for the 10:00 gate. It re-reads every
+    monthly file for silent revisions and takes the prices; too heavy to repeat every hour."""
+    local = now + JST_OFFSET
+    if local.hour < FULL_FETCH_FROM_HOUR_JST:
+        return False
+    last = state_path.read_text(encoding="utf-8").strip() if state_path.exists() else ""
+    return last != str(local.date())
 
 
 def model_path(delivery_date: date) -> Path:

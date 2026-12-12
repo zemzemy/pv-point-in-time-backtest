@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -60,21 +61,16 @@ def land_if_changed(kind: str, logical_name: str, file_name: str, url: str, body
     return True
 
 
-def fetch_all(today_jst: date) -> dict[str, int]:
-    counts = {"new_versions": 0, "unchanged": 0, "not_published": 0}
-    jobs: list[tuple[str, str, str, str]] = []
-    for year, month in months(config.ACTUALS_FIRST_MONTH, today_jst):
-        name = f"eria_jukyu_{year}{month:02d}"
-        jobs.append(("monthly", name, f"{name}.csv", monthly_url(year, month)))
-    # The single monthly CSV appears around the 25th of the following month; until then the
-    # current and previous month only exist as zips of daily files.
-    prev_year, prev_month = (today_jst.year - 1, 12) if today_jst.month == 1 else (today_jst.year, today_jst.month - 1)
-    for year, month in ((prev_year, prev_month), (today_jst.year, today_jst.month)):
-        name = f"realtime_jukyu_{year}{month:02d}"
-        jobs.append(("daily_zip", name, f"{name}.zip", daily_zip_url(year, month)))
-    name = f"realtime_jukyu_{today_jst:%Y%m%d}"
-    jobs.append(("realtime", name, f"{name}.csv", realtime_url(today_jst)))
+Job = tuple[str, str, str, str]  # kind, logical name, file name, url
 
+
+def realtime_job(day: date) -> Job:
+    name = f"realtime_jukyu_{day:%Y%m%d}"
+    return ("realtime", name, f"{name}.csv", realtime_url(day))
+
+
+def _fetch(jobs: Iterable[Job]) -> dict[str, int]:
+    counts = {"new_versions": 0, "unchanged": 0, "not_published": 0}
     with http_client() as client:
         for kind, logical_name, file_name, url in jobs:
             response = client.get(url)
@@ -85,6 +81,27 @@ def fetch_all(today_jst: date) -> dict[str, int]:
             changed = land_if_changed(kind, logical_name, file_name, url, response.content, response.status_code)
             counts["new_versions" if changed else "unchanged"] += 1
     return counts
+
+
+def fetch_realtime(days: Iterable[date]) -> dict[str, int]:
+    """Only the same-day files: the part of the source that changes within the hour. Polling
+    these often is what makes known_at an observation; the full fetch stays once a day."""
+    return _fetch(realtime_job(day) for day in days)
+
+
+def fetch_all(today_jst: date) -> dict[str, int]:
+    jobs: list[Job] = []
+    for year, month in months(config.ACTUALS_FIRST_MONTH, today_jst):
+        name = f"eria_jukyu_{year}{month:02d}"
+        jobs.append(("monthly", name, f"{name}.csv", monthly_url(year, month)))
+    # The single monthly CSV appears around the 25th of the following month; until then the
+    # current and previous month only exist as zips of daily files.
+    prev_year, prev_month = (today_jst.year - 1, 12) if today_jst.month == 1 else (today_jst.year, today_jst.month - 1)
+    for year, month in ((prev_year, prev_month), (today_jst.year, today_jst.month)):
+        name = f"realtime_jukyu_{year}{month:02d}"
+        jobs.append(("daily_zip", name, f"{name}.zip", daily_zip_url(year, month)))
+    jobs.append(realtime_job(today_jst))
+    return _fetch(jobs)
 
 
 def main() -> None:

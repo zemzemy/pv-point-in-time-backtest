@@ -34,6 +34,7 @@ Environments:
 | Second decision clock (stretch 4) | `p_clock = 'intraday'`, `reports/duckdb/intraday_walk_forward.*` | ran | parity test covers both clocks | tests |
 | As-of audit on every backtest run | `sql/checks/asof_audit.sql`, `backtest.asof_audit`: 0 of 10,176 feature rows newer than their decision, on each of the five reported runs | ran | ran | simulated data |
 | A source outage does not stop the run | `daily.fetch_latest`, `tests/test_ingest.py::test_a_source_that_is_down_does_not_stop_the_fetch` | unit test only | not run | unit test only |
+| Live collection with observed availability times | `pvpit collect --auto`, hourly from 2026-12-12 on my PC (Windows Task Scheduler, ends 19 December). First rows: forecast run 2026-12-12 00:00 UTC stamped `observed` at its fetch time; outcome of every pass in `data/collect_log.jsonl` | running | not fed (local only) | unit tests |
 | Zero secrets | gitleaks 8.30.1 over the full history: no leaks found | ran before every push | n/a | ran |
 | README numbers match the reports | `scripts/render_results.py --check` | ran | n/a | ran |
 
@@ -111,6 +112,7 @@ All accessed 2026-12-12. Nothing downloaded is committed.
 - **Run horizons:** 00 and 12 UTC runs reach 78 h, 18 and 21 UTC runs 39 h (counted from non-null hours in the API responses).
 - **Installed capacity:** the operator's connected-solar figures at four dates; whether AC or DC is not stated on the page I read.
 - **Hourly forecasts to 30-minute slots:** both half-hour slots read the value stamped at the end of their hour. For radiation that is the mean of the hour; cloud, temperature and wind are instantaneous end-of-hour values. No interpolation. On the real data the correlation between that radiation value and the actuals peaks at this alignment.
+- **Hourly polling:** an observed time is the time of the poll that first saw the data, so it is up to one hour later than the true publication (and the forecast fetcher does not ask for a run before issue + 3 h 30 min). Late, never early. Each hourly copy of the same-day actuals file is stored as a new version even when the values are unchanged.
 - **Curtailment:** a slot is curtailed when the published solar curtailment (出力制御量) is above zero.
 - **Small negative night values** in preliminary files (down to -3 MW) are floored to zero, not rejected.
 - **Sandbox facts** (10 GiB storage, 1 TiB of queries a month, 60-day expiry, no DML): https://docs.cloud.google.com/bigquery/docs/sandbox , read 2026-12-12. Paid BigQuery and managed Airflow prices were not verified and are not quoted.

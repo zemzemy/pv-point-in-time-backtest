@@ -1,7 +1,7 @@
 # One command each. `uv` provides Python 3.12 and the locked dependencies.
 # On Windows without make, run the command on the right-hand side directly.
 
-.PHONY: demo demo-bq test test-bq lint fetch walk-forward intraday shadow results tf-check airflow-demo secrets
+.PHONY: demo demo-bq test test-bq lint fetch collect walk-forward intraday shadow results tf-check airflow-demo secrets
 
 demo:            ## build the warehouse from the landing zone and print the backtest table
 	uv run pvpit demo
@@ -33,6 +33,9 @@ lint:
 	uv run ruff format --check .
 	uv run ruff check .
 	uv run mypy
+
+collect:         ## one pass of the live archive (new runs, same-day actuals); schedule it hourly
+	uv run pvpit collect --auto
 
 results:         ## rewrite the README results block from reports/
 	uv run python scripts/render_results.py

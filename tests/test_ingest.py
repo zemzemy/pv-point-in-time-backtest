@@ -164,3 +164,37 @@ def test_the_asof_audit_counts_every_row_and_finds_nothing(engine: Engine, tmp_p
             "slot_rows": 144,
             "newer_than_decision": 0,
         }
+
+
+def test_one_full_fetch_per_jst_day_and_not_before_nine(tmp_path: Path) -> None:
+    from pvpit import daily
+
+    state = tmp_path / "collect_last_full.txt"
+    morning = datetime(2026, 12, 13, 0, 20, tzinfo=UTC)  # 09:20 JST on the 13th
+    assert not daily.full_fetch_due(datetime(2026, 12, 12, 23, 20, tzinfo=UTC), state)  # 08:20 JST
+    assert daily.full_fetch_due(morning, state)
+    state.write_text("2026-12-13\n", encoding="utf-8")
+    assert not daily.full_fetch_due(morning + timedelta(hours=5), state)
+    assert daily.full_fetch_due(morning + timedelta(days=1), state)
+
+
+def test_the_hourly_fetch_asks_only_for_what_changes_within_the_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pvpit import daily
+    from pvpit.ingest import fetch_jepx, fetch_openmeteo, fetch_tohoku
+
+    asked: list[str] = []
+
+    def never(*_: object) -> dict[str, int]:
+        raise AssertionError("the hourly fetch must not download the monthly files or the prices")
+
+    def record(jobs: object) -> dict[str, int]:
+        asked.extend(job[0] for job in jobs)  # type: ignore[attr-defined]
+        return {"files": 2}
+
+    monkeypatch.setattr(fetch_tohoku, "_fetch", record)
+    monkeypatch.setattr(fetch_tohoku, "fetch_all", never)
+    monkeypatch.setattr(fetch_jepx, "fetch_all", never)
+    monkeypatch.setattr(fetch_openmeteo, "fetch_runs", lambda *_: (1, 15, 0))
+    result = daily.fetch_recent()
+    assert asked == ["realtime", "realtime"]
+    assert result == {"actuals": {"files": 2}, "nwp": {"fetched": 1, "provider_missing": 0}}
