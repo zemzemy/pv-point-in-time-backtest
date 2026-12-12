@@ -15,6 +15,8 @@ from pvpit.engine import Engine, make_engine, sql_text
 from pvpit.frames import to_date
 from pvpit.seeds import LATEST_CAPACITY_MW
 
+STEPS = ["ingest", "validate", "transform", "completeness", "gate", "train", "backtest", "forecast", "fallback"]
+
 
 def _say(title: str, body: object = "") -> None:
     print(f"\n== {title}\n{body}" if body != "" else f"\n== {title}", flush=True)
@@ -123,6 +125,8 @@ def run_step(engine: Engine, name: str, delivery_date: date) -> dict[str, object
         return daily.train(engine, delivery_date)
     if name == "backtest":
         return daily.backtest_recent(engine, delivery_date)
+    if name == "forecast-status":
+        return daily.forecast_status(engine, delivery_date)
     if name == "forecast":
         return daily.forecast(engine, delivery_date, use_model=True)
     if name == "fallback":
@@ -143,17 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     step = sub.add_parser("step", help="one task of the daily gate run; prints a JSON result on the last line")
     step.add_argument(
         "name",
-        choices=[
-            "ingest",
-            "validate",
-            "transform",
-            "completeness",
-            "gate",
-            "train",
-            "backtest",
-            "forecast",
-            "fallback",
-        ],
+        choices=[*STEPS, "forecast-status"],
     )
     step.add_argument("--delivery-date", type=date.fromisoformat, required=True)
     synth = sub.add_parser("synth", help="write a synthetic landing zone (CI and the Airflow demo)")

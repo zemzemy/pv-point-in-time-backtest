@@ -98,3 +98,12 @@ def forecast(engine: Engine, delivery_date: date, use_model: bool) -> dict[str, 
         "served_by": {str(k): int(v) for k, v in served.items()},
         "peak_mw": round(float(rows["prediction_mw"].max()), 1),
     }
+
+
+def forecast_status(engine: Engine, delivery_date: date) -> dict[str, object]:
+    """What the latest forecast for a delivery day was served by. Used by the DAG smoke test."""
+    rows = engine.query(
+        sql_text("sql/queries/latest_forecast.sql"), {"run_prefix": f"forecast-{delivery_date:%Y%m%d}-"}
+    )
+    served = dict(zip(rows["served_by"].tolist(), rows["slots"].tolist(), strict=True))
+    return {"delivery_date": str(delivery_date), "served_by": {str(k): int(v) for k, v in served.items()}}

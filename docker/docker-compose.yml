@@ -1,0 +1,68 @@
+# Local orchestration only: Airflow (with its Postgres metadata database) and MLflow.
+# Nothing here is exposed beyond localhost and the passwords below protect nothing but a
+# throwaway local database; override them in docker/.env if you care.
+#
+#   docker compose -f docker/docker-compose.yml up -d airflow mlflow   # UIs on :8080 and :5000
+#   docker compose -f docker/docker-compose.yml run --rm airflow-dag-test
+
+x-airflow: &airflow
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  environment: &airflow-env
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Tokyo
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-local-only}@postgres/airflow
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+  volumes:
+    - pvpit-data:/opt/pvpit/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-local-only}
+      POSTGRES_DB: airflow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      retries: 12
+    volumes:
+      - airflow-db:/var/lib/postgresql/data
+
+  airflow:
+    <<: *airflow
+    command: standalone
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # One-shot: runs the DAG twice on a simulated archive and asserts the branch taken.
+  airflow-dag-test:
+    <<: *airflow
+    entrypoint: ["bash", "/opt/pvpit/dag_smoke_test.sh"]
+    environment:
+      <<: *airflow-env
+      # The simulated archive pretends to have been collected live since April.
+      PVPIT_LIVE_SINCE: "2026-04-01T00:00:00+00:00"
+      PVPIT_DATA_DIR: /tmp/pvpit-smoke
+    volumes: []
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.1
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination /mlflow/artifacts
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+
+volumes:
+  airflow-db:
+  pvpit-data:
+  mlflow-data:
