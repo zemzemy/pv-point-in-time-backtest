@@ -107,6 +107,8 @@ Real archive: 835 runs landed with 1,362,816 expected cells, 0 missing; 21 of 85
 
 Training, backtest and the live forecast all call these two functions through [sql/queries](sql/queries). There is no time filtering in Python. A test fails the build if any comparison on `available_at` or `known_at` appears in another SQL file, or if Python code compares those columns or `decision_ts`.
 
+`pvpit asof 2026-11-20` prints what the gate saw for one delivery day: the decision time, which forecast run served each slot, and how old the persistence value is.
+
 Each output row also carries `feature_asof_max`, the newest timestamp of anything that went into it, so "nothing is newer than the decision" can be counted on every row. Each backtest run does that and stops if the count is not zero. It is an audit, not the guard: the guard is the predicate inside the function.
 
 ### 6. Model and baselines
@@ -153,7 +155,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 ## Leakage tests
 
-`make test` runs 76 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 77 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|

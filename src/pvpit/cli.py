@@ -213,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--clock", default="day_ahead", choices=["day_ahead", "intraday"])
         p.add_argument("--test-days", type=int, default=56)
         p.add_argument("--fold-days", type=int, default=None, help="walk-forward: retrain every N delivery days")
+    asof_cmd = sub.add_parser("asof", help="what one decision saw: the forecast run and the actuals known at the gate")
+    asof_cmd.add_argument("delivery_date", type=date.fromisoformat)
+    asof_cmd.add_argument("--clock", default="day_ahead", choices=["day_ahead", "intraday"])
     step = sub.add_parser("step", help="one task of the daily gate run; prints a JSON result on the last line")
     step.add_argument(
         "name",
@@ -243,6 +246,11 @@ def main(argv: list[str] | None = None) -> int:
     engine = make_engine(args.engine)
     if args.command == "step":
         print(json.dumps(run_step(engine, args.name, args.delivery_date), default=str))
+        return 0
+    if args.command == "asof":
+        from pvpit import explain
+
+        print(explain.describe(engine, args.delivery_date, args.clock))
         return 0
     if args.command == "shadow":
         from pvpit import shadow
