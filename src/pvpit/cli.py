@@ -94,7 +94,7 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
             + (report.price_table(priced) if has_prices else "No price data loaded (`make fetch`)."),
         ]
     )
-    (out_dir / f"{stem}.md").write_text(body + "\n", encoding="utf-8")
+    (out_dir / f"{stem}.md").write_text(body + "\n", encoding="utf-8", newline="\n")
     summary: dict[str, object] = {
         "run_id": result.run_id,
         "engine": engine.name,
@@ -113,7 +113,7 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
     if callable(usage):
         summary["warehouse_usage_so_far"] = usage()
         _say("BigQuery usage so far in this process", json.dumps(usage()))
-    (out_dir / f"{stem}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    (out_dir / f"{stem}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
     return summary
 
 
@@ -176,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     synth.add_argument("--skip-run", action="append", default=[], help="ISO issue time of a run to leave out")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if args.command == "synth":
         skipped = frozenset(datetime.fromisoformat(value).replace(tzinfo=UTC) for value in args.skip_run)
         files = synthetic.build_archive(landing_dir(), args.first, args.last, skip_runs=skipped)
@@ -195,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         _say("decision", json.dumps(outcome.summary, indent=2))
         out_dir = repo_root() / "reports" / engine.name
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / f"{args.clock}_shadow.md").write_text(outcome.report_markdown + "\n", encoding="utf-8")
+        (out_dir / f"{args.clock}_shadow.md").write_text(outcome.report_markdown + "\n", encoding="utf-8", newline="\n")
         (out_dir / f"{args.clock}_shadow.json").write_text(
             json.dumps(outcome.summary, indent=2) + "\n", encoding="utf-8"
         )
