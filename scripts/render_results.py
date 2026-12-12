@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "reports"
 START, END = "<!-- results:start -->", "<!-- results:end -->"
+HEADLINE_START, HEADLINE_END = "<!-- headline:start -->", "<!-- headline:end -->"
 RUNS = [
     ("day_ahead_single_split", "Day-ahead, one split (train once before the test window)"),
     ("day_ahead_walk_forward", "Day-ahead, walk-forward (retrain every 7 delivery days)"),
@@ -178,19 +179,38 @@ def render() -> str:
     return "\n\n".join(parts)
 
 
+def headline() -> str:
+    """The one result line of the summary at the top of the README."""
+    walk = load("duckdb", "day_ahead_walk_forward")
+    overall = {row["model"]: row for row in walk["overall_sun_up"]}  # type: ignore[union-attr]
+    model, climatology, persistence = (
+        f"{overall[name]['nMAE_potential']:.1%}" for name in ("lightgbm", "climatology", "persistence")
+    )
+    return (
+        f"- **Result:** on {walk['test_days']} test days of real data ({walk['test_first']} to {walk['test_last']}), "
+        f"the day-ahead forecast is off by {model} of installed capacity per half-hour slot (nMAE, sun-up hours), "
+        f"against {climatology} for climatology and {persistence} for persistence."
+    )
+
+
+def replace_block(text: str, start: str, end: str, body: str) -> str:
+    head, rest = text.split(start, 1)
+    _, tail = rest.split(end, 1)
+    return head + start + body + end + tail
+
+
 def main() -> int:
     readme = ROOT / "README.md"
     text = readme.read_text(encoding="utf-8")
-    head, rest = text.split(START, 1)
-    current, tail = rest.split(END, 1)
-    block = "\n" + render() + "\n"
+    rendered = replace_block(text, HEADLINE_START, HEADLINE_END, "\n" + headline() + "\n")
+    rendered = replace_block(rendered, START, END, "\n" + render() + "\n")
     if "--check" in sys.argv:
-        if current != block:
+        if rendered != text:
             print("README results block is out of date: run `python scripts/render_results.py`")
             return 1
         print("README results block matches reports/")
         return 0
-    readme.write_text(head + START + block + END + tail, encoding="utf-8", newline="\n")
+    readme.write_text(rendered, encoding="utf-8", newline="\n")
     print("README results block rewritten")
     return 0
 

@@ -2,9 +2,18 @@
 
 Point-in-time replay and backtest for day-ahead solar generation forecasts in the Tohoku area of Japan.
 
-I'm an MLOps engineer. In my current job I own the production lifecycle of five LLM agents as the only engineer: point-in-time replay and backtests, shadow rollouts with measured exit bars, release pipelines, monitoring, rollback and cost, on AWS and Google Cloud. Before that I spent ten years at a weather company turning weather forecasts into decisions for ships and airlines. This project applies the same replay discipline to a forecasting model and puts my own hands on Airflow, BigQuery, Terraform and MLflow, on a problem I want to work on: renewable generation forecasting for the Japanese day-ahead market.
+- **Problem:** a backtest that reads data which was not yet published at decision time reports an accuracy the live system cannot reach.
+- **Approach:** an append-only archive that records when each value became known, and one SQL function that training, backtest and the live forecast all read through.
+<!-- headline:start -->
+- **Result:** on 56 test days of real data (2026-10-17 to 2026-12-11), the day-ahead forecast is off by 4.6% of installed capacity per half-hour slot (nMAE, sun-up hours), against 9.6% for climatology and 13.7% for persistence.
+<!-- headline:end -->
+- **Status:** a personal project built in December 2026 on seven months of public data. It is not a production system; [Limitations](#limitations) says where it is weak.
+- **How:** built in one day with AI coding agents. [How this was built](#how-this-was-built) says what I set, what I checked and what review caught.
 
-**This is a personal project built in December 2026. It is not a production system.** I built it in one day with AI coding agents; [How this was built](#how-this-was-built) says what I set, what I checked and what review caught. It uses public data only. Every number below was produced by the code in this repository; [CLAIMS.md](CLAIMS.md) says what ran where and what did not run.
+Every result in this README was produced by the code in this repository; [CLAIMS.md](CLAIMS.md) says what ran where and what did not run.
+
+**About me.** I'm an AI engineer. I have worked at the same weather company for eleven years. For ten of them I turned weather forecasts into decisions for ships and airlines, and from 2023 I automated my team's work with LLMs. Now I own the production lifecycle of five of its LLM agents as the only engineer: replaying past cases as they stood at decision time before trusting an accuracy number, shadow rollouts with measured exit bars, release pipelines, monitoring, rollback and cost, on AWS and Google Cloud. This project applies the same replay discipline to a forecasting model and puts my own hands on Airflow, BigQuery, Terraform and MLflow, on a problem I want to work on: renewable generation forecasting for the Japanese day-ahead market.
+
 
 ## The problem
 
@@ -179,9 +188,9 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 Writing these tests found three real defects in my own first version, all fixed: a late re-download of an old run was back-dated to its issue time; a "fetched within 24 hours means live" rule back-dated late live fetches; and two identical backtests disagreed by up to 66 MW because parallel float sums differ in the last bit.
 
-Before publishing I ran a second review pass over the time logic. It found no leakage in the reported numbers, and four more defects, each now fixed with a test: an old item first downloaded after the backfill would have been back-dated; two copies with the same publication second had no tie-break; a file that reverts to earlier content was mishandled; and a failed task skipped the fallback forecast. Re-running everything after the fixes gave the same slices and the same metrics. [CLAIMS.md](CLAIMS.md) has the details.
+Before publishing I ran a second review pass over the time logic, with an AI reviewer. It found no leakage in the reported numbers, and four more defects, each now fixed with a test: an old item first downloaded after the backfill would have been back-dated; two copies with the same publication second had no tie-break; a file that reverts to earlier content was mishandled; and a failed task skipped the fallback forecast. Re-running everything after the fixes gave the same slices and the same metrics. [CLAIMS.md](CLAIMS.md) has the details.
 
-A review after publishing found one more. Backfilled rows were stamped by the model and live rows by their fetch time, so the two could disagree about which forecast run makes the gate. Both now follow one rule, pinned by the parity test above.
+An AI review after publishing found one more. Backfilled rows were stamped by the model and live rows by their fetch time, so the two could disagree about which forecast run makes the gate. Both now follow one rule, pinned by the parity test above.
 
 ## Results
 
@@ -321,7 +330,7 @@ What I held fixed:
 - Public data only.
 - Every number in this README comes from the code, and CI checks it against the report files.
 
-What review caught, each fixed with a test ([CLAIMS.md](CLAIMS.md) has the full list):
+What review caught, each fixed with a test ([CLAIMS.md](CLAIMS.md) has the full list). The reviewers were AI agents as well, run as separate passes over the finished code; no human colleague reviewed this.
 
 - Before publishing: a late re-download that was back-dated, a label embargo that a fetch-time heuristic broke, two identical backtests that disagreed by up to 66 MW, and a failed task that left the day without a forecast.
 - After publishing: history and live operation stamped availability by different rules, so a live gate could have served a forecast run that no training row used.

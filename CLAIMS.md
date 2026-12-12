@@ -80,7 +80,7 @@ Where I built something different from the obvious approach, and why. The short 
 | `test_every_query_returns_the_same_rows_on_both_engines` | `COUNTIF` over an empty group returns 0 on BigQuery and NULL on DuckDB. | `COALESCE` in the completeness grid. |
 | First CI run of the DAG, in the private repository this was developed in (the fix is commit `d509758` here) | `airflow dags test` finished "successful" with zero tasks because the replayed date was before `start_date`. The smoke test asserts on the warehouse, so it failed. | `start_date` set to the first day the archive covers. |
 
-Found in a second review pass before publishing (it found no leakage in the reported numbers; all of these were latent on the real archive):
+Found in a second review pass before publishing, by an AI reviewer (it found no leakage in the reported numbers; all of these were latent on the real archive):
 
 | Finding | Defect | Fix |
 |:--|:--|:--|
@@ -92,7 +92,7 @@ Found in a second review pass before publishing (it found no leakage in the repo
 | Transient errors became holes | Any non-200 for a run older than 48 h was recorded as "provider missing" for good. | Only 400 and 404 are. |
 | Docs ahead of the code | The README described a per-row audit and a DAG comment mentioned an SLA before either existed in code. | The audit now runs in every backtest; the comment says what the timeouts do and do not do. |
 
-Found in a review after publishing:
+Found in an AI review after publishing:
 
 | Finding | Defect | Fix |
 |:--|:--|:--|
