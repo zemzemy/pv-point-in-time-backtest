@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+# Third-party data is fetched, never committed (see README "Data licences").
+data/
+*.duckdb
+*.duckdb.wal
+mlruns/
+mlflow.db
+infra/.terraform/
+infra/*.tfstate*
+infra/*.tfvars
+!infra/example.tfvars
+.env
+logs/
