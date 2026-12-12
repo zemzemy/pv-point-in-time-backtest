@@ -50,7 +50,7 @@
     "name": "availability_basis",
     "type": "STRING",
     "mode": "REQUIRED",
-    "description": "observed (fetched live) | observed_refetch (later copy of a run already held) | modelled (first copy, backfill: issue_time + lag)"
+    "description": "observed (fetched live, at or after issue_time + lag) | observed_floored (fetched live before issue_time + lag; counts from issue_time + lag) | observed_refetch (later copy of a run already held) | modelled (first copy, backfill: issue_time + lag)"
   },
   {
     "name": "fetched_at",

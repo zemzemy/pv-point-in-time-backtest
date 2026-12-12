@@ -25,20 +25,24 @@ SELECT
   s.wind_mw,
   s.wind_curtailed_mw,
   CASE
-    WHEN s.fetched_at > f.first_fetched_at THEN s.fetched_at
     -- Published before this archive existed and fetched in the initial download: modelled as
     -- slot end + the measured lag. A first copy fetched after the backfill was not in the
     -- archive at the gates in between, so it falls through to its fetch time.
-    WHEN TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE) < m.live_since
+    WHEN s.fetched_at <= f.first_fetched_at
+      AND TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE) < m.live_since
       AND s.fetched_at <= m.backfill_until
       THEN TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE)
-    -- The archive was running: known from the moment we fetched it.
-    ELSE s.fetched_at
+    -- The archive was running, or this is a later copy: known from the moment we fetched it,
+    -- but never earlier than the backfill rule, so the live gate knows the same slots that
+    -- history knew at the same clock time. fetched_at keeps the observation.
+    ELSE GREATEST(s.fetched_at, TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE))
   END AS known_at,
   CASE
     WHEN s.fetched_at > f.first_fetched_at THEN 'observed_refetch'
     WHEN TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE) < m.live_since
       AND s.fetched_at <= m.backfill_until THEN 'modelled'
+    WHEN s.fetched_at < TIMESTAMP_ADD(s.slot_start, INTERVAL 30 + m.modelled_lag_minutes MINUTE)
+      THEN 'observed_floored'
     ELSE 'observed'
   END AS knowledge_basis,
   s.source_kind,

@@ -50,7 +50,7 @@
     "name": "knowledge_basis",
     "type": "STRING",
     "mode": "REQUIRED",
-    "description": "observed | observed_refetch | modelled"
+    "description": "observed | observed_floored (fetched before slot end + lag; counts from slot end + lag) | observed_refetch | modelled"
   },
   {
     "name": "source_kind",

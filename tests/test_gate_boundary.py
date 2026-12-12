@@ -30,12 +30,13 @@ def test_forecast_available_at_0959_is_used_and_1001_is_not(engine: Engine) -> N
 
 
 def test_forecast_available_exactly_at_the_gate_is_used(engine: Engine) -> None:
-    plant_nwp_run(engine, utc(2026, 6, 8, 18), fetched_at=jst(2026, 6, 9, 9, 0), ghi=111.0)
-    plant_nwp_run(engine, utc(2026, 6, 8, 21), fetched_at=jst(2026, 6, 9, 10, 0, 0), ghi=222.0)
-    plant_nwp_run(engine, utc(2026, 6, 9, 0), fetched_at=jst(2026, 6, 9, 10, 0, 1), ghi=999.0)
+    plant_nwp_run(engine, utc(2026, 6, 8, 12), fetched_at=jst(2026, 6, 9, 9, 0), ghi=111.0)
+    plant_nwp_run(engine, utc(2026, 6, 8, 18), fetched_at=jst(2026, 6, 9, 10, 0, 0), ghi=222.0)
+    # The provider reprocessed the same run and we fetched the new copy one second after the gate.
+    plant_nwp_run(engine, utc(2026, 6, 8, 18), fetched_at=jst(2026, 6, 9, 10, 0, 1), ghi=999.0, tag="reprocessed")
     settle(engine)
     frame = features(engine, DELIVERY)
-    # The 21 UTC run reaches 12 UTC on D (21:00 JST): every daylight slot takes it.
+    # The 18 UTC run reaches 18:00 JST on D: every daylight slot takes the copy that arrived at 10:00:00.
     assert (frame[frame["slot_index"].between(12, 30)]["ghi_mean"] == 222.0).all()
     assert 999.0 not in set(frame["ghi_mean"].dropna())
 

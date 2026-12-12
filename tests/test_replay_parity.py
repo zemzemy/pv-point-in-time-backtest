@@ -43,7 +43,7 @@ def test_features_for_a_past_gate_do_not_change_when_newer_data_arrives(engine: 
 
 def test_labels_are_bitemporal(engine: Engine) -> None:
     slot = jst(2026, 6, 8, 12, 0)
-    plant_actuals(engine, [(slot, 5000.0)], fetched_at=jst(2026, 6, 8, 13, 0))
+    plant_actuals(engine, [(slot, 5000.0)], fetched_at=jst(2026, 6, 8, 13, 30))
     plant_actuals(engine, [(slot, 5200.0)], fetched_at=jst(2026, 7, 26, 9, 0), kind="monthly")
     settle(engine)
 
