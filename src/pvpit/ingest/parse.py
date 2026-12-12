@@ -106,3 +106,34 @@ def tohoku_members(body: bytes, file_name: str) -> list[tuple[str, bytes]]:
         return [(file_name, body)]
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         return [(name, archive.read(name)) for name in sorted(archive.namelist()) if name.endswith(".csv")]
+
+
+JEPX_DATE = "受渡日"
+JEPX_SLOT = "時刻コード"
+JEPX_SYSTEM_PRICE = "システムプライス(円/kWh)"
+JEPX_AREA_PRICE = {"tohoku": "エリアプライス東北(円/kWh)"}
+
+
+def parse_jepx_spot(body: bytes, area: str) -> list[tuple[datetime, float | None, float | None]]:
+    """Rows of (slot_start UTC, area price, system price) from a JEPX spot summary CSV.
+    Columns are found by header name, so a column added by the exchange does not shift them."""
+    lines = body.decode("cp932").splitlines()
+    header = [name.strip() for name in lines[0].split(",")]
+    try:
+        at = {name: header.index(name) for name in (JEPX_DATE, JEPX_SLOT, JEPX_SYSTEM_PRICE, JEPX_AREA_PRICE[area])}
+    except ValueError as missing:
+        raise ValueError(f"JEPX spot file no longer has the expected columns: {missing}") from missing
+
+    def price(text: str) -> float | None:
+        return float(text) if text.strip() else None
+
+    rows: list[tuple[datetime, float | None, float | None]] = []
+    for line in lines[1:]:
+        cells = line.split(",")
+        if len(cells) < len(header) or not cells[at[JEPX_DATE]].strip():
+            continue
+        midnight_jst = datetime.strptime(cells[at[JEPX_DATE]].strip(), "%Y/%m/%d").replace(tzinfo=UTC) - JST_OFFSET
+        # Slot code 1 is 00:00-00:30 Japan time.
+        slot_start = midnight_jst + timedelta(minutes=30 * (int(cells[at[JEPX_SLOT]]) - 1))
+        rows.append((slot_start, price(cells[at[JEPX_AREA_PRICE[area]]]), price(cells[at[JEPX_SYSTEM_PRICE]])))
+    return rows

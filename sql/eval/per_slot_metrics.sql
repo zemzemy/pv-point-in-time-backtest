@@ -29,7 +29,7 @@ SELECT
   COUNT(*) AS all_slots,
   COUNTIF(NOT is_curtailed) AS scored_slots,
   COUNTIF(is_curtailed) AS masked_curtailed_slots,
-  COUNTIF(served_by != 'model' AND model_name = 'lightgbm') AS fallback_slots,
+  COUNTIF(served_by != 'model' AND model_name NOT IN ('persistence', 'climatology')) AS fallback_slots,
   AVG(label_mw) / MAX(capacity_mw) AS mean_label_share,
   AVG(IF(NOT is_curtailed, ABS(error_mw), NULL)) / MAX(capacity_mw) AS nmae_metered,
   SQRT(AVG(IF(NOT is_curtailed, error_mw * error_mw, NULL))) / MAX(capacity_mw) AS nrmse_metered,

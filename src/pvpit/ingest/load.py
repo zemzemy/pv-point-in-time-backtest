@@ -14,7 +14,7 @@ import pandas as pd
 from pvpit import config
 from pvpit.engine import Engine, sql_text
 from pvpit.ingest.landing import FetchRecord, read_sidecar
-from pvpit.ingest.parse import batch_id, parse_openmeteo_run, parse_tohoku_csv, tohoku_members
+from pvpit.ingest.parse import batch_id, parse_jepx_spot, parse_openmeteo_run, parse_tohoku_csv, tohoku_members
 
 BATCH_COLUMNS = [
     "batch_id",
@@ -183,3 +183,31 @@ def load_actuals(engine: Engine, landing: Path | None = None) -> dict[str, int]:
     engine.replace_rows("staging.batch", _batch_frame(batches))
     engine.append_select("raw.batch", sql_text("sql/ingest/append_batch.sql"))
     return {"batches": len(batches), "rows": appended, "unparseable": len(reject_rows)}
+
+
+def load_prices(engine: Engine, landing: Path | None = None) -> dict[str, int]:
+    root = (landing or config.landing_dir()) / "jepx" / "spot_summary"
+    known = set(engine.query("SELECT DISTINCT batch_id FROM raw.market_price")["batch_id"])
+    frames: list[pd.DataFrame] = []
+    for payload_path in sorted(p for p in root.glob("fy=*/fetched=*/*.csv")):
+        record = read_sidecar(payload_path)
+        this_batch = batch_id(payload_path.name, record.sha256)
+        if this_batch in known:
+            continue
+        rows = parse_jepx_spot(payload_path.read_bytes(), config.AREA)
+        frame = pd.DataFrame(rows, columns=["slot_start", "area_price_jpy_per_kwh", "system_price_jpy_per_kwh"])
+        frame.insert(0, "batch_id", this_batch)
+        frame.insert(1, "area", config.AREA)
+        frame["url"] = record.url
+        frame["fetched_at"] = _fetched_at(record)
+        frames.append(frame)
+    if not frames:
+        return {"batches": 0, "rows": 0}
+    staged = pd.concat(frames, ignore_index=True)
+    for column in ("slot_start", "fetched_at"):
+        staged[column] = pd.to_datetime(staged[column], utc=True)
+    for column in ("area_price_jpy_per_kwh", "system_price_jpy_per_kwh"):
+        staged[column] = staged[column].astype("float64")
+    engine.replace_rows("staging.market_price", staged)
+    appended = engine.append_select("raw.market_price", sql_text("sql/ingest/append_market_price.sql"))
+    return {"batches": len(frames), "rows": appended}

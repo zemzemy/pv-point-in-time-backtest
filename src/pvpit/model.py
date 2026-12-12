@@ -8,6 +8,8 @@ objective, which is the next step once bids need a risk margin.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
@@ -35,15 +37,33 @@ PARAMS: dict[str, object] = {
 }
 
 
+@dataclass(frozen=True)
+class ModelSpec:
+    """A named variant of the model. Everything that is not overridden is shared, so two specs
+    differ only in what their names say."""
+
+    name: str
+    overrides: dict[str, object] = field(default_factory=dict)
+
+    @property
+    def params(self) -> dict[str, object]:
+        return {**PARAMS, **self.overrides}
+
+
+CHAMPION = ModelSpec(MODEL_NAME)
+# Trains on absolute error, the quantity the headline metric measures, instead of squared error.
+CHALLENGER = ModelSpec("lightgbm_l1", {"objective": "regression_l1"})
+
+
 def _matrix(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.loc[:, list(FEATURE_COLUMNS)].astype("float64")
 
 
-def train(training: pd.DataFrame, capacity_mw: float = LATEST_CAPACITY_MW) -> lgb.Booster:
+def train(training: pd.DataFrame, spec: ModelSpec = CHAMPION, capacity_mw: float = LATEST_CAPACITY_MW) -> lgb.Booster:
     usable = training[training["nwp_complete"].astype(bool)]
     # Target as a share of installed capacity, so a retrain after capacity grows stays comparable.
     dataset = lgb.Dataset(_matrix(usable), label=usable["label_mw"].astype("float64") / capacity_mw)
-    return lgb.train(PARAMS, dataset, num_boost_round=BOOSTING_ROUNDS)
+    return lgb.train(spec.params, dataset, num_boost_round=BOOSTING_ROUNDS)
 
 
 def predict(model: lgb.Booster, features: pd.DataFrame, capacity_mw: float = LATEST_CAPACITY_MW) -> pd.Series:

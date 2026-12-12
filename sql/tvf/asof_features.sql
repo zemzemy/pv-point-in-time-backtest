@@ -60,7 +60,12 @@ nwp_wide AS (
   SELECT
     decision_ts,
     slot_start,
-    AVG(IF(variable = 'shortwave_radiation', value, NULL)) AS ghi_mean,
+    -- Means are summed as scaled integers, not floats. A parallel engine adds rows in whatever
+    -- order they arrive and float addition is not associative, so AVG() over the same rows can
+    -- differ in the last bit between two runs. That is enough to move a tree split and change a
+    -- forecast by tens of MW (measured), which would break replay. Integer sums have one answer.
+    SUM(CAST(ROUND(IF(variable = 'shortwave_radiation', value, NULL) * 10000) AS INT64))
+    / (10000.0 * NULLIF(COUNT(IF(variable = 'shortwave_radiation', value, NULL)), 0)) AS ghi_mean,
     MIN(IF(variable = 'shortwave_radiation', value, NULL)) AS ghi_min,
     MAX(IF(variable = 'shortwave_radiation', value, NULL)) AS ghi_max,
     MAX(IF(variable = 'shortwave_radiation' AND location_id = 'aomori', value, NULL)) AS ghi_aomori,
@@ -70,9 +75,12 @@ nwp_wide AS (
     MAX(IF(variable = 'shortwave_radiation' AND location_id = 'yamagata', value, NULL)) AS ghi_yamagata,
     MAX(IF(variable = 'shortwave_radiation' AND location_id = 'fukushima', value, NULL)) AS ghi_fukushima,
     MAX(IF(variable = 'shortwave_radiation' AND location_id = 'niigata', value, NULL)) AS ghi_niigata,
-    AVG(IF(variable = 'cloud_cover', value, NULL)) AS cloud_mean,
-    AVG(IF(variable = 'temperature_2m', value, NULL)) AS temp_mean,
-    AVG(IF(variable = 'wind_speed_10m', value, NULL)) AS wind_mean,
+    SUM(CAST(ROUND(IF(variable = 'cloud_cover', value, NULL) * 10000) AS INT64))
+    / (10000.0 * NULLIF(COUNT(IF(variable = 'cloud_cover', value, NULL)), 0)) AS cloud_mean,
+    SUM(CAST(ROUND(IF(variable = 'temperature_2m', value, NULL) * 10000) AS INT64))
+    / (10000.0 * NULLIF(COUNT(IF(variable = 'temperature_2m', value, NULL)), 0)) AS temp_mean,
+    SUM(CAST(ROUND(IF(variable = 'wind_speed_10m', value, NULL) * 10000) AS INT64))
+    / (10000.0 * NULLIF(COUNT(IF(variable = 'wind_speed_10m', value, NULL)), 0)) AS wind_mean,
     MAX(issue_time) AS nwp_issue_time,
     MAX(available_at) AS nwp_available_at,
     COUNT(*) AS nwp_cells
@@ -114,7 +122,8 @@ lag_features AS (
     -- 10:00 gate yesterday-relative-to-delivery is still today, and most of it has not happened.
     MAX(IF(recency = 1, solar_potential_mw, NULL)) AS persistence_mw,
     MAX(IF(recency = 1, TIMESTAMP_DIFF(slot_start, past_slot_start, HOUR), NULL)) AS persistence_age_hours,
-    AVG(IF(recency <= 7, solar_potential_mw, NULL)) AS same_slot_mean_7_mw,
+    SUM(CAST(ROUND(IF(recency <= 7, solar_potential_mw, NULL) * 10000) AS INT64))
+    / (10000.0 * NULLIF(COUNT(IF(recency <= 7, solar_potential_mw, NULL)), 0)) AS same_slot_mean_7_mw,
     MAX(known_at) AS actual_known_at
   FROM actual_ranked
   GROUP BY decision_ts, slot_start
@@ -144,7 +153,8 @@ climatology AS (
   SELECT
     decision_ts,
     slot_start,
-    AVG(solar_potential_mw) AS climatology_mw,
+    SUM(CAST(ROUND(solar_potential_mw * 10000) AS INT64))
+    / (10000.0 * NULLIF(COUNT(solar_potential_mw), 0)) AS climatology_mw,
     COUNT(*) AS climatology_days,
     MAX(known_at) AS climatology_known_at
   FROM climatology_asof

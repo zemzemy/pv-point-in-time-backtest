@@ -19,11 +19,11 @@ def _weighted(frame: pd.DataFrame, value: str, weight: str, squared: bool = Fals
     return float(np.average(values[keep], weights=weights[keep]))
 
 
-def overall(metrics: pd.DataFrame, sun_up_only: bool) -> pd.DataFrame:
+def overall(metrics: pd.DataFrame, sun_up_only: bool, models: tuple[str, ...] = MODELS) -> pd.DataFrame:
     """Slot-weighted roll-up of the per-slot rows. Still a per-slot error, averaged over slots;
     it is never an error on daily energy."""
     rows = []
-    for name in MODELS:
+    for name in models:
         part = metrics[metrics["model_name"] == name]
         if sun_up_only:
             part = part[part["mean_label_share"] > 0]
@@ -58,6 +58,16 @@ def by_hour(metrics: pd.DataFrame, view: str) -> pd.DataFrame:
         wide["masked"] = model_rows["masked_curtailed_slots"].astype("int64")
     wide["skill_vs_persistence"] = 1.0 - wide["nMAE_lightgbm"] / wide["nMAE_persistence"]
     return wide.reset_index()
+
+
+def price_table(priced: pd.DataFrame) -> str:
+    """Error valued at the area day-ahead price, one row per model."""
+    out = priced.copy()
+    out["error_value_million_jpy"] = (out.pop("error_value_jpy").astype("float64") / 1e6).round(1)
+    out["mean_price_jpy_per_kwh"] = out["mean_price_jpy_per_kwh"].astype("float64").round(2)
+    for column in ("nmae_price_weighted", "nmae_unweighted"):
+        out[column] = (out[column].astype("float64") * 100).round(2).astype(str) + "%"
+    return str(out.to_markdown(index=False))
 
 
 def percent(frame: pd.DataFrame) -> pd.DataFrame:

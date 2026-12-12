@@ -24,11 +24,13 @@ jobs:
         with:
           version: "0.13.14"
       - name: Install exactly what the lock file says
-        run: uv sync --frozen
+        run: uv sync --frozen --extra mlflow
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy
       - run: uv run pytest -q
+        env:
+          MLFLOW_DISABLE_AGENT_HINT: "1"
       - name: End-to-end on a simulated archive (DuckDB)
         env:
           PVPIT_LIVE_SINCE: "2026-04-01T00:00:00+00:00"
@@ -58,6 +60,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker compose -f docker/docker-compose.yml build airflow-dag-test
       - run: docker compose -f docker/docker-compose.yml run --rm airflow-dag-test
+      - name: Champion vs challenger against the MLflow server
+        run: docker compose -f docker/docker-compose.yml run --rm shadow-test
 
   secrets:
     name: secret scan

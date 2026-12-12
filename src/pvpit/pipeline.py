@@ -9,7 +9,7 @@ import pandas as pd
 
 from pvpit.engine import Engine, sql_text
 from pvpit.frames import cell, to_date
-from pvpit.ingest.load import load_actuals, load_nwp
+from pvpit.ingest.load import load_actuals, load_nwp, load_prices
 from pvpit.seeds import seed
 
 
@@ -23,7 +23,7 @@ def step_setup(engine: Engine, live_since: datetime | None = None) -> dict[str, 
 
 
 def step_load(engine: Engine) -> dict[str, dict[str, int]]:
-    return {"nwp": load_nwp(engine), "actuals": load_actuals(engine)}
+    return {"nwp": load_nwp(engine), "actuals": load_actuals(engine), "prices": load_prices(engine)}
 
 
 def step_validate(engine: Engine) -> dict[str, int]:
@@ -41,6 +41,9 @@ def step_transform(engine: Engine) -> dict[str, int]:
             "core.nwp_forecast", sql_text("sql/transform/core_nwp_forecast.sql")
         ),
         "core.area_actual": engine.replace_select("core.area_actual", sql_text("sql/transform/core_area_actual.sql")),
+        "core.market_price": engine.replace_select(
+            "core.market_price", sql_text("sql/transform/core_market_price.sql")
+        ),
     }
 
 

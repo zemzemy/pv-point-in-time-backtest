@@ -51,12 +51,32 @@ services:
       PVPIT_DATA_DIR: /tmp/pvpit-smoke
     volumes: []
 
+  # One-shot: champion vs challenger on a simulated archive, recorded in the MLflow server.
+  shadow-test:
+    <<: *airflow
+    entrypoint: ["bash", "/opt/pvpit/shadow_smoke_test.sh"]
+    environment:
+      <<: *airflow-env
+      PVPIT_LIVE_SINCE: "2026-04-01T00:00:00+00:00"
+      PVPIT_DATA_DIR: /tmp/pvpit-smoke
+    volumes: []
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
   mlflow:
     image: ghcr.io/mlflow/mlflow:v3.18.1
+    # --allowed-hosts: the server rejects requests whose Host header it does not know, and
+    # inside the compose network clients call it as "mlflow".
     command: >
       mlflow server --host 0.0.0.0 --port 5000
       --backend-store-uri sqlite:////mlflow/mlflow.db
       --artifacts-destination /mlflow/artifacts
+      --allowed-hosts mlflow:5000,localhost:5000,127.0.0.1:5000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health')"]
+      interval: 5s
+      retries: 24
     ports:
       - "127.0.0.1:5000:5000"
     volumes:

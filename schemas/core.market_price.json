@@ -1,0 +1,32 @@
+[
+  {
+    "name": "area",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Bidding area the price applies to."
+  },
+  {
+    "name": "slot_start",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "Start of the 30-minute delivery slot (UTC)."
+  },
+  {
+    "name": "area_price_jpy_per_kwh",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Day-ahead area price for the slot."
+  },
+  {
+    "name": "system_price_jpy_per_kwh",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Day-ahead system price for the slot."
+  },
+  {
+    "name": "fetched_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When this copy of the price file was downloaded."
+  }
+]

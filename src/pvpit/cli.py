@@ -64,12 +64,17 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
     all_slots = report.overall(metrics, sun_up_only=False)
     hourly_metered = report.by_hour(metrics, "metered")
     hourly_potential = report.by_hour(metrics, "potential")
+    priced = backtest.price_weighted(engine, result.run_id)
+    has_prices = bool(priced["priced_slots"].sum() > 0)
     _say(f"{label}", header)
     _say("overall, sun-up slot-hours only", report.markdown(sun_up))
     _say("per slot: curtailed slots masked, scored against metered output", report.markdown(hourly_metered))
     _say(
         "per slot: all slots, scored against potential output (metered + curtailed)", report.markdown(hourly_potential)
     )
+
+    if has_prices:
+        _say("absolute error valued at the area day-ahead price (all slots)", report.price_table(priced))
 
     out_dir = repo_root() / "reports" / engine.name
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -84,6 +89,8 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
             "## Per slot, curtailed slots masked, scored against metered output\n\n" + report.markdown(hourly_metered),
             "## Per slot, all slots, scored against potential output (metered + curtailed)\n\n"
             + report.markdown(hourly_potential),
+            "## Absolute error valued at the Tohoku area day-ahead price (all slots)\n\n"
+            + (report.price_table(priced) if has_prices else "No price data loaded (`make fetch`)."),
         ]
     )
     (out_dir / f"{stem}.md").write_text(body + "\n", encoding="utf-8")
@@ -97,7 +104,9 @@ def run_and_report(engine: Engine, clock: str, test_days: int, fold_days: int | 
         "folds": len(result.folds),
         "training_rows": list(result.training_rows),
         "fallback_days": fallback_days,
+        "slice_fingerprint": result.slice_fingerprint,
         "overall_sun_up": json.loads(sun_up.to_json(orient="records")),
+        "price_weighted": json.loads(priced.to_json(orient="records")) if has_prices else [],
     }
     (out_dir / f"{stem}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
@@ -150,6 +159,10 @@ def main(argv: list[str] | None = None) -> int:
         choices=[*STEPS, "forecast-status"],
     )
     step.add_argument("--delivery-date", type=date.fromisoformat, required=True)
+    shadow_cmd = sub.add_parser("shadow", help="champion vs challenger on identical as-of slices, logged to MLflow")
+    shadow_cmd.add_argument("--clock", default="day_ahead", choices=["day_ahead", "intraday"])
+    shadow_cmd.add_argument("--test-days", type=int, default=56)
+    shadow_cmd.add_argument("--fold-days", type=int, default=7)
     synth = sub.add_parser("synth", help="write a synthetic landing zone (CI and the Airflow demo)")
     synth.add_argument("--first", type=date.fromisoformat, required=True)
     synth.add_argument("--last", type=date.fromisoformat, required=True)
@@ -165,6 +178,20 @@ def main(argv: list[str] | None = None) -> int:
     engine = make_engine(args.engine)
     if args.command == "step":
         print(json.dumps(run_step(engine, args.name, args.delivery_date), default=str))
+        return 0
+    if args.command == "shadow":
+        from pvpit import shadow
+
+        train_first, test_first, test_last = default_windows(engine, args.clock, args.test_days)
+        outcome = shadow.run_shadow(engine, args.clock, train_first, test_first, test_last, args.fold_days)
+        _say("shadow evaluation, sun-up slot-hours", outcome.table_markdown)
+        _say("decision", json.dumps(outcome.summary, indent=2))
+        out_dir = repo_root() / "reports" / engine.name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{args.clock}_shadow.md").write_text(outcome.report_markdown + "\n", encoding="utf-8")
+        (out_dir / f"{args.clock}_shadow.json").write_text(
+            json.dumps(outcome.summary, indent=2) + "\n", encoding="utf-8"
+        )
         return 0
     if args.command == "build":
         build(engine)
