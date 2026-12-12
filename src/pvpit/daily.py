@@ -1,0 +1,100 @@
+"""The daily gate run: what the Airflow DAG executes for one delivery day.
+
+Every function takes the delivery date and derives its cutoffs from the gate of that day, so a
+DAG run replayed for a past date sees exactly what it would have seen then, including labels.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import lightgbm as lgb
+import pandas as pd
+
+from pvpit import backtest, pipeline, report
+from pvpit import model as model_lib
+from pvpit.config import data_dir
+from pvpit.engine import Engine, sql_text
+from pvpit.features import load_features, load_training_set
+from pvpit.frames import to_date
+
+CLOCK = "day_ahead"
+
+
+def model_path(delivery_date: date) -> Path:
+    return data_dir() / "models" / f"candidate_{delivery_date:%Y%m%d}.txt"
+
+
+def first_ready_day(engine: Engine, clock: str = CLOCK) -> date:
+    first_run, last_run = pipeline.archive_span(engine)
+    ready = pipeline.gate_readiness(engine, first_run, last_run + timedelta(days=2), clock)
+    return to_date(ready.loc[ready["model_ready"].astype(bool), "delivery_date"].min())
+
+
+def gate(engine: Engine, delivery_date: date) -> dict[str, object]:
+    ready = pipeline.gate_readiness(engine, delivery_date, delivery_date, CLOCK).iloc[0]
+    return {
+        "delivery_date": str(delivery_date),
+        "decision_ts": pd.Timestamp(ready["decision_ts"]).isoformat(),
+        "model_ready": bool(ready["model_ready"]),
+        "slots_with_complete_nwp": int(ready["slots_with_complete_nwp"]),
+        "freshest_run_used": None
+        if pd.isna(ready["freshest_run_used"])
+        else pd.Timestamp(ready["freshest_run_used"]).isoformat(),
+    }
+
+
+def train(engine: Engine, delivery_date: date) -> dict[str, object]:
+    cutoff = backtest.first_gate(engine, delivery_date, CLOCK)
+    training = load_training_set(engine, first_ready_day(engine), delivery_date - timedelta(days=1), CLOCK, cutoff)
+    booster = model_lib.train(training)
+    path = model_path(delivery_date)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    booster.save_model(str(path))
+    return {
+        "train_cutoff": cutoff.isoformat(),
+        "training_rows": int(training["nwp_complete"].astype(bool).sum()),
+        "last_label_known_at": pd.Timestamp(training["label_known_at"].max()).isoformat(),
+        "model_path": str(path),
+    }
+
+
+def backtest_recent(engine: Engine, delivery_date: date, test_days: int = 14, fold_days: int = 7) -> dict[str, object]:
+    """Walk-forward over the most recent days whose actuals were published at this gate."""
+    cutoff = backtest.first_gate(engine, delivery_date, CLOCK)
+    labelled = engine.query(sql_text("sql/queries/label_days.sql"), {"label_cutoff": cutoff})
+    test_last = to_date(labelled["delivery_date"].max())
+    test_first = test_last - timedelta(days=test_days - 1)
+    result = backtest.run_backtest(engine, CLOCK, first_ready_day(engine), test_first, test_last, fold_days)
+    metrics = backtest.per_slot_metrics(engine, result.run_id, cutoff)
+    overall = report.overall(metrics, sun_up_only=True)
+    nmae = dict(zip(overall["model"].tolist(), overall["nMAE_potential"].tolist(), strict=True))
+    return {
+        "run_id": result.run_id,
+        "test_first": str(test_first),
+        "test_last": str(test_last),
+        "folds": len(result.folds),
+        "nmae_potential": {name: round(float(nmae[name]), 5) for name in report.MODELS},
+    }
+
+
+def forecast(engine: Engine, delivery_date: date, use_model: bool) -> dict[str, object]:
+    features = load_features(engine, delivery_date, delivery_date, CLOCK)
+    booster = lgb.Booster(model_file=str(model_path(delivery_date))) if use_model else None
+    rows = backtest.predict_fold(booster, features)
+    rows = rows[rows["model_name"] == model_lib.MODEL_NAME].copy()
+    rows["run_id"] = f"forecast-{delivery_date:%Y%m%d}-{datetime.now(UTC):%H%M%S}"
+    rows["clock"] = CLOCK
+    rows["train_cutoff"] = backtest.first_gate(engine, delivery_date, CLOCK) if use_model else pd.NaT
+    rows["created_at"] = datetime.now(UTC)
+    for column in ("decision_ts", "slot_start", "train_cutoff", "created_at"):
+        rows[column] = pd.to_datetime(rows[column], utc=True)
+    engine.append_rows("serving.prediction", rows[backtest.PREDICTION_COLUMNS])
+    served = rows["served_by"].value_counts().to_dict()
+    return {
+        "run_id": str(rows["run_id"].iloc[0]),
+        "slots": len(rows),
+        "served_by": {str(k): int(v) for k, v in served.items()},
+        "peak_mw": round(float(rows["prediction_mw"].max()), 1),
+    }
