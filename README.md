@@ -153,7 +153,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 ## Leakage tests
 
-`make test` runs 74 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 76 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|
