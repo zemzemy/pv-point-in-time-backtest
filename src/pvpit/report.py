@@ -6,6 +6,10 @@ import numpy as np
 import pandas as pd
 
 MODELS: tuple[str, ...] = ("lightgbm", "persistence", "climatology")
+# An hour of day counts as sun-up when its mean output over the test window is above 0.1% of
+# capacity. "Above zero" is not enough: the operator's preliminary file reported a flat 17 MW
+# through the night of 10-11 November 2026, which would have counted every night hour as daylight.
+SUN_UP_MIN_SHARE = 0.001
 
 
 def _weighted(frame: pd.DataFrame, value: str, weight: str, squared: bool = False) -> float:
@@ -26,7 +30,7 @@ def overall(metrics: pd.DataFrame, sun_up_only: bool, models: tuple[str, ...] = 
     for name in models:
         part = metrics[metrics["model_name"] == name]
         if sun_up_only:
-            part = part[part["mean_label_share"] > 0]
+            part = part[part["mean_label_share"] > SUN_UP_MIN_SHARE]
         rows.append(
             {
                 "model": name,
@@ -46,7 +50,7 @@ def overall(metrics: pd.DataFrame, sun_up_only: bool, models: tuple[str, ...] = 
 
 def by_hour(metrics: pd.DataFrame, view: str) -> pd.DataFrame:
     """One row per (decision lead hour, hour of day); columns per model. `view` is metered or potential."""
-    sun_up = metrics[metrics["mean_label_share"] > 0]
+    sun_up = metrics[metrics["mean_label_share"] > SUN_UP_MIN_SHARE]
     wide = sun_up.pivot_table(index=["lead_hour", "hour_jst"], columns="model_name", values=f"nmae_{view}")
     wide = wide.reindex(columns=list(MODELS))
     wide.columns = [f"nMAE_{name}" for name in wide.columns]

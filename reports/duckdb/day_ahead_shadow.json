@@ -1,0 +1,61 @@
+{
+  "run_id": "day_ahead-20261212T061812Z-656da6",
+  "engine": "duckdb",
+  "clock": "day_ahead",
+  "train_first": "2026-05-14",
+  "test_first": "2026-10-17",
+  "test_last": "2026-12-11",
+  "folds": "8",
+  "fold_days": "7",
+  "slice_fingerprint": "9b6f3d32808be608",
+  "champion": "lightgbm",
+  "challenger": "lightgbm_l1",
+  "challenger_differs_by": {
+    "objective": "regression_l1"
+  },
+  "decision": "promote_challenger",
+  "reason": "nMAE gain +4.1% with absolute bias change +0.05% of capacity",
+  "metrics": {
+    "lightgbm": {
+      "nMAE_metered": 0.04500255968933088,
+      "nRMSE_metered": 0.06554476198132944,
+      "nBias_metered": 0.002412839381762874,
+      "nMAE_potential": 0.045666115958600845,
+      "nRMSE_potential": 0.06597242615145309,
+      "nBias_potential": -5.95835728491485e-05
+    },
+    "lightgbm_l1": {
+      "nMAE_metered": 0.043321389979094856,
+      "nRMSE_metered": 0.06338348130345585,
+      "nBias_metered": 0.002787077121872512,
+      "nMAE_potential": 0.043782176181012586,
+      "nRMSE_potential": 0.06384625543877233,
+      "nBias_potential": 0.0005792398472595646
+    },
+    "persistence": {
+      "nMAE_metered": 0.13634453425516413,
+      "nRMSE_metered": 0.20167233505569096,
+      "nBias_metered": 0.01481724365817701,
+      "nMAE_potential": 0.1369598523965994,
+      "nRMSE_potential": 0.20198859950156917,
+      "nBias_potential": 0.008457531424398895
+    },
+    "climatology": {
+      "nMAE_metered": 0.09073557466561497,
+      "nRMSE_metered": 0.12894280967889873,
+      "nBias_metered": 0.017438428000828687,
+      "nMAE_potential": 0.09588503653280905,
+      "nRMSE_potential": 0.1347125478775212,
+      "nBias_potential": 0.008162198174768617
+    }
+  },
+  "mlflow": {
+    "tracking_uri": "sqlite:",
+    "registered_model": "pv_tohoku_day_ahead",
+    "versions": {
+      "champion": "1",
+      "challenger": "2"
+    },
+    "champion_alias": "2"
+  }
+}

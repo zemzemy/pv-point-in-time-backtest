@@ -1,0 +1,100 @@
+# Claims and evidence
+
+Every claim in the README, with what backs it, where it ran, and what did **not** run. Written 2026-12-12.
+
+Environments:
+
+- **Local:** Windows 11, Python 3.12.13 (uv), DuckDB 2.0.1, LightGBM 4.7.0, pandas 3.1.2, sqlglot 30.40.0, MLflow 3.18.1 (SQLite store).
+- **Live BigQuery:** a personal Google Cloud project with no billing account (BigQuery sandbox), location `asia-northeast1`, created by `infra/` with Terraform 1.17.3 and google provider 8.12.0.
+- **GitHub Actions:** `ubuntu-24.04` runners, workflow `ci`. Airflow 3.4.1 and the MLflow 3.18.1 server run there in Docker Compose.
+
+## What ran where
+
+| Claim | Evidence | Local (DuckDB) | Live BigQuery | GitHub Actions |
+|:--|:--|:-:|:-:|:-:|
+| Bitemporal append-only archive with `available_at` / `known_at` | `schemas/raw.*.json`, `sql/ingest/*.sql`; 1,362,816 forecast rows, 50,800 actual rows, 12,336 price rows loaded | ran, real data | ran, real data | simulated data |
+| No DML anywhere | `tests/test_sql.py` parses every SQL file and rejects anything but one read-only statement; writes are load/append/truncate jobs in `src/pvpit/engine.py` | ran | ran (sandbox would refuse DML) | ran |
+| Validation and quarantine to `raw.rejects` | `sql/validate/*.sql`, `tests/test_validation.py` (6 tests); on real data 2,184 cells of run 2026-06-11T00 rejected as `null_value` | ran | ran, same 2,184 | tests |
+| Completeness grid fails fast on missing cells | `sql/checks/completeness_grid.sql`, `tests/test_completeness.py` (6 tests); real archive: 835 landed runs, 1,362,816 expected cells, 0 missing, 21 runs absent at the provider | ran | ran, same counts | tests |
+| One canonical as-of join shared by training, backtest and inference | `sql/tvf/*.sql`, `sql/queries/*.sql`, `tests/test_sql.py::test_the_asof_predicates_exist_in_exactly_one_place` | ran | ran (functions created by Terraform) | tests |
+| Gate boundary: 09:59 in, 10:01 out | `tests/test_gate_boundary.py` (8 tests); `tests/test_bigquery_parity.py::test_gate_boundary_holds_on_bigquery` | ran | ran, 3 of 3 BigQuery tests passed | DuckDB tests |
+| Calendar edges: 15:00 UTC rollover, month-end, year-end, leap day | `tests/test_calendar_edges.py` (4 tests, parametrised dates) | ran | not separately | ran |
+| Replay parity | `tests/test_replay_parity.py` (4 tests); `tests/test_shadow_and_prices.py` asserts two backtests give identical forecasts | ran | fingerprints and metrics equal to DuckDB | ran |
+| DuckDB and BigQuery give the same rows | `tests/test_bigquery_parity.py::test_every_query_returns_the_same_rows_on_both_engines`; full real runs agree on every per-slot metric to 2.2e-16 with identical slice fingerprints (`reports/duckdb` vs `reports/bigquery`) | ran | ran | not run (no cloud credentials in CI, by design) |
+| LightGBM vs persistence vs climatology, per slot | `reports/duckdb/*.md`, `*_per_slot_metrics.csv`; run ids inside each file | ran, real data | ran, real data (single split and walk-forward) | simulated data only |
+| Curtailment masking, both views | `sql/eval/per_slot_metrics.sql`, `sql/transform/core_area_actual.sql`; 576 curtailed slots since 2026-05-14, 47 in the sun-up test slots | ran | ran | tests |
+| Airflow DAG `pv_pit_backtest_dag` with fallback branch | `dags/`, `docker/dag_smoke_test.sh`: two `airflow dags test` runs, model on the normal day (48 slots `model`), persistence when inputs missed the gate (48 slots `persistence`) | **not run** (Docker is not installed on this machine) | not run | ran on every push |
+| The DAG's step functions | `pvpit step ...` run by hand in the same order | ran on a simulated archive | not run | ran inside Airflow |
+| All GCP resources in Terraform | `infra/`: first apply created 36 resources; after adding prices, 25 tables; a following `plan` reported "No changes" | fmt, validate | **applied**: 5 datasets, 25 tables, 2 table functions, 1 service account, 6 IAM bindings | fmt, `init -lockfile=readonly -backend=false`, validate |
+| Budget alert and GitHub OIDC resources | `infra/budget.tf`, `infra/ci_identity.tf`, both behind variables defaulting to `false` | validate only | **ready for apply, not applied** (no billing account; CI needs no cloud access) | validate only |
+| `maximum_bytes_billed` on every job | `BigQueryEngine._job_config`, cap 2 GB | n/a | ran: 25 jobs, 0.87 GB scanned for build + single split; 30 jobs, 1.20 GB for walk-forward | n/a |
+| Walk-forward backtest (stretch 1) | `pvpit backtest --fold-days 7`, 8 folds, training rows 7,458 to 9,780 | ran | ran | simulated data |
+| MLflow champion vs challenger (stretch 2) | `src/pvpit/shadow.py`, `reports/duckdb/day_ahead_shadow.*`; registry aliases set | ran, real data, SQLite store | not run | ran against the MLflow server container, simulated data |
+| Price-weighted error (stretch 3) | `sql/eval/price_weighted.sql`, hand-arithmetic test | ran, real prices | ran | test |
+| Second decision clock (stretch 4) | `p_clock = 'intraday'`, `reports/duckdb/intraday_walk_forward.*` | ran | parity test covers both clocks | tests |
+| Zero secrets | gitleaks 8.30.1 over the full history: no leaks found | ran before every push | n/a | ran |
+| README numbers match the reports | `scripts/render_results.py --check` | ran | n/a | ran |
+
+Not done at all: a multi-day run of the Airflow scheduler; the BigQuery engine inside the DAG; a GCS landing zone; any paid resource.
+
+## Design decisions
+
+Where I built something different from the obvious approach, and why. The short table is in [DESIGN.md](DESIGN.md); this is the full list.
+
+1. **Forecast source.** The obvious sources are Open-Meteo "Previous Runs" or "Historical Forecast". Previous Runs is keyed by day offset, carries no issue time, and its day-1 series includes runs issued after a 10:00 D-1 gate. Historical Forecast is a stitched series. I used the Single Runs API (`run=` is explicit). Consequence: JMA MSM history starts at the 2026-05-12 12:00 UTC run (measured: the 00:00 run of that day is refused).
+2. **Persistence.** Defined as the most recent same slot already published at the gate, picked by `known_at` in SQL. A fixed 24 h lag would leak for most slots.
+3. **Climatology.** Previous years only (±15 days), as known at the gate.
+4. **Labels are bitemporal.** `core.labels_asof(cutoff)` limits training labels to those published at the first gate of the fold.
+5. **Fail fast versus fallback.** Split by cause: missing cells in a landed run stop the pipeline; an absent run is lateness and goes to the gate branch.
+6. **Curtailment.** Training target is potential output; evaluation reports the masked (metered) view and the potential view. Masking alone is a selection bias toward cloudy slots.
+7. **Lead time versus hour of day.** Identical axis for a single gate; the table shows both, and the intraday clock provides real lead variation.
+8. **Capacity.** A dated table (2024-03 8,530 MW, 2025-03 9,330 MW, 2026-03 9,820 MW, 2026-10 9,960 MW) from the operator's connection-status page; the latest value normalises. AC/DC basis unverified.
+9. **Availability stamping.** An explicit go-live time replaced heuristics; a later copy of anything gets its own fetch time. Both rules exist because tests found leaks in my earlier versions (below).
+10. **No DML.** Works in the sandbox and makes "append-only" something the job type enforces.
+11. **`WRITE_TRUNCATE_DATA`, not `WRITE_TRUNCATE`.** The first BigQuery run showed that plain truncate replaces the table definition with the query's schema, dropping column descriptions and REQUIRED modes and leaving Terraform with drift. A BigQuery test now pins this.
+12. **Sandbox variable in Terraform.** The sandbox forces 60-day expiry on tables and partitions. Datasets declare it (otherwise every plan shows drift) and partitioning is off there, because a partition would expire 60 days after its own date and delete backtest history.
+13. **Table functions get project-qualified names at deploy time.** BigQuery refused unqualified table names inside a function created through the API. Terraform qualifies them, so the SQL text stays identical for both engines.
+14. **Determinism.** Feature and training queries are ordered, and means are integer sums. Found by a test (below).
+15. **Sun-up definition.** An hour counts as daylight when mean output exceeds 0.1% of capacity, not "above zero": the source reported a flat 17 MW through the night of 10 to 11 November 2026.
+16. **Grid points.** Seven prefectural capitals instead of one point; still not capacity-weighted.
+17. **Stale forecast limit.** A run older than 30 hours at the decision time counts as missing.
+18. **Live fetch.** A run the provider has not published yet is not recorded as a hole; only a run still absent 48 hours after issue is.
+
+## Defects the tests found in my own code
+
+| Found by | Defect | Fix |
+|:--|:--|:--|
+| `test_features_for_a_past_gate_do_not_change_when_newer_data_arrives` | A late re-download of an already archived forecast run was stamped `issue_time + lag`, i.e. back-dated, and changed old features. | Any later copy gets `available_at = fetched_at` (`observed_refetch`). |
+| The same test and `test_training_set_only_contains_labels_published_by_the_cutoff` | "Fetched within 24 h of the event = live, else modelled" back-dated late live fetches of actuals and broke the label embargo. | Explicit `live_since` in `ref.availability_model`. |
+| `test_challenger_is_scored_on_exactly_the_champions_slices` | Two identical backtests differed by up to 66 MW in a forecast. Parallel `AVG()` over floats differs in the last bit between runs, and unordered rows changed LightGBM's row sampling. | `ORDER BY` in `sql/queries`, integer sums in `sql/tvf/asof_features.sql`. Replays are bit-identical. |
+| `test_every_query_returns_the_same_rows_on_both_engines` | `COUNTIF` over an empty group returns 0 on BigQuery and NULL on DuckDB. | `COALESCE` in the completeness grid. |
+| First CI run of the DAG | `airflow dags test` finished "successful" with zero tasks because the replayed date was before `start_date`. The smoke test asserts on the warehouse, so it failed. | `start_date` set to the first day the archive covers. |
+
+## Data sources
+
+All accessed 2026-12-12. Nothing downloaded is committed.
+
+| Source | URL | Licence / terms | Attribution |
+|:--|:--|:--|:--|
+| Open-Meteo Single Runs API, `jma_msm` | https://single-runs-api.open-meteo.com/v1/forecast (docs: https://open-meteo.com/en/docs/single-runs-api) | CC BY 4.0; free API for non-commercial use, under 10,000 calls per day (https://open-meteo.com/en/terms). About 860 calls made, paced at one per 5 seconds or slower. | Weather data by Open-Meteo.com; JMA MSM by the Japan Meteorological Agency |
+| Open-Meteo model metadata (latency measurement) | https://api.open-meteo.com/data/jma_msm/static/meta.json | as above | as above |
+| Tohoku Electric Power Network, エリア需給実績 | https://setsuden.nw.tohoku-epco.co.jp/download.html (monthly CSVs from 2024-02, daily archives, same-day file) | https://nw.tohoku-epco.co.jp/leagal/ : no copying or redistribution without consent except private personal use. Files stay on my disk. | Tohoku Electric Power Network Co., Inc. |
+| Tohoku Electric Power Network, 系統連系状況 (capacity) | https://nw.tohoku-epco.co.jp/consignment/system/status/ | same | same |
+| JEPX spot results, fiscal year 2026 | https://www.jepx.jp/electricpower/market-data/spot/ | https://www.jepx.jp/disclaimer/ : use with source credit; redistribution not addressed, so not redistributed | JEPX |
+| JEPX trading rules (gate times) | https://www.jepx.jp/ (取引規程: spot closes 10:00 on D-1; intraday closes 1 h before delivery) | n/a | JEPX |
+
+## Assumptions, with how each was resolved
+
+- **Granularity and revisions of actuals:** checked by download. 30-minute values in MW, two header layouts (columns were added in 2026; the parser finds columns by name). Values are preliminary and are revised in place with no history; the landing zone keeps each changed copy.
+- **Forecast latency:** one measurement, 3 h 30 min between run time and availability in the provider's metadata on 2026-12-12; modelled as 4 h 30 min.
+- **Actuals latency:** on 2026-12-12 at 13:44 JST the same-day file (modified 13:42) had the 12:30 slot and not the 13:00 slot, so 12 to 42 minutes; modelled as 1 h after slot end.
+- **Run horizons:** 00 and 12 UTC runs reach 78 h, 18 and 21 UTC runs 39 h (counted from non-null hours in the API responses).
+- **Installed capacity:** the operator's connected-solar figures at four dates; whether AC or DC is not stated on the page I read.
+- **Hourly forecasts to 30-minute slots:** both half-hour slots read the forecast value for the hour that contains them; no interpolation.
+- **Curtailment:** a slot is curtailed when the published solar curtailment (出力制御量) is above zero.
+- **Small negative night values** in preliminary files (down to -3 MW) are floored to zero, not rejected.
+- **Sandbox facts** (10 GiB storage, 1 TiB of queries a month, 60-day expiry, no DML): https://docs.cloud.google.com/bigquery/docs/sandbox , read 2026-12-12. Paid BigQuery and managed Airflow prices were not verified and are not quoted.
+
+## Known weak points
+
+See "Limitations" in the README. The three that matter most for trusting the headline number: availability times for the whole backfill are modelled; the history is seven months with no winter in training; and the actuals are today's revision, not the revision of the day.

@@ -1,1 +1,270 @@
 # pv-point-in-time-backtest
+
+Point-in-time replay and backtest for day-ahead solar generation forecasts in the Tohoku area of Japan.
+
+I'm an MLOps engineer who builds point-in-time replay and release systems for production AI. I spent eleven years at a weather company working closely with forecasters and ML engineers. BigQuery and Terraform are standard tools where I work, and our pipelines follow the same model as Airflow. This project puts my own hands on that exact stack (Airflow DAGs, BigQuery SQL, Terraform on GCP, MLflow) and on training a forecasting model, applied to the problem the role is about: renewable generation forecasting for the Japanese day-ahead market.
+
+**This is a personal project built in December 2026. It is not a production system.** It uses public data only. Every number below was produced by the code in this repository; [CLAIMS.md](CLAIMS.md) says what ran where and what did not run.
+
+## The problem
+
+A day-ahead bid for delivery day D must be in by 10:00 Japan time on D-1. A backtest is only honest if every feature and every training label is exactly what was available at that moment. The usual way this goes wrong is quiet: a forecast run that was issued before the gate but published after it, yesterday's actual that was not out yet, a label that was revised later. The model looks better in the backtest than it will ever be live.
+
+So the core of this project is not the model. It is an archive that remembers *when each value became known*, and one SQL function that answers "what did we know at 10:00?" for training, backtest and the live forecast alike.
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    A["Open-Meteo Single Runs API<br/>JMA MSM, 4 runs a day"]
+    B["Tohoku Electric Power Network<br/>area actuals, 30 min"]
+    C["JEPX<br/>day-ahead prices"]
+  end
+  A --> L["Landing zone<br/>bytes, sha256, fetch time"]
+  B --> L
+  C --> L
+  L --> R[("raw.*<br/>append-only<br/>available_at / known_at")]
+  R --> V{validate}
+  V -- bad rows --> Q[("raw.rejects")]
+  V -- validated batches --> K[("core.*")]
+  K --> G["completeness grid<br/>fail fast"]
+  K --> F[["core.asof_features()<br/>core.labels_asof()"]]
+  G --> D{"inputs complete<br/>at 10:00 JST?"}
+  D -- yes --> T[train]
+  T --> BT[backtest]
+  BT --> I[forecast]
+  D -- no --> P[persistence fallback]
+  F -.same SQL.-> T
+  F -.same SQL.-> BT
+  F -.same SQL.-> I
+  I --> S[("serving.prediction")]
+  P --> S
+```
+
+## Run it
+
+```bash
+make fetch   # download the public data (one to two hours, the weather API is rate limited)
+make demo    # build the warehouse locally and print the backtest
+make test    # leakage, calendar, replay, validation and completeness tests
+make lint    # ruff, ruff format, mypy --strict
+```
+
+Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make walk-forward`, `make intraday`, `make shadow`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
+
+`make demo` runs on DuckDB so it needs no cloud account. The SQL is written once, in BigQuery dialect; DuckDB runs a mechanical translation of the same files. That the two give the same answer is tested, not assumed (see Results).
+
+## How it is built, in build order
+
+### 1. Data sources and licences
+
+All checked on 2026-12-12. No third-party data is committed to this repository; the fetch scripts reproduce it.
+
+| Source | Used for | URL | Terms | In this repo |
+|:--|:--|:--|:--|:--|
+| Open-Meteo Single Runs API, model JMA MSM (Japan Meteorological Agency) | Forecast runs exactly as issued, from the run of 2026-05-12 12:00 UTC | https://single-runs-api.open-meteo.com/v1/forecast , docs https://open-meteo.com/en/docs/single-runs-api | CC BY 4.0, free for non-commercial use under 10,000 calls a day ( https://open-meteo.com/en/terms , https://open-meteo.com/en/licence ). This project made about 860 calls. Attribution: **Weather data by Open-Meteo.com**; model data by JMA. | Fetch script only |
+| Tohoku Electric Power Network, area supply and demand results (エリア需給実績) | Solar output and solar curtailment per 30 minutes, from February 2024 | https://setsuden.nw.tohoku-epco.co.jp/download.html | Site terms ( https://nw.tohoku-epco.co.jp/leagal/ ) do not allow copying or redistribution without consent, except private personal use. | Fetch script only, never the files |
+| Tohoku Electric Power Network, grid connection status | Installed solar capacity (8,530 / 9,330 / 9,820 / 9,960 MW at four dates) | https://nw.tohoku-epco.co.jp/consignment/system/status/ | Same site terms | Four numbers with their dates, in `src/pvpit/seeds.py` |
+| JEPX spot market results | Tohoku area price per slot, to value errors | https://www.jepx.jp/electricpower/market-data/spot/ | Use with source credit ( https://www.jepx.jp/disclaimer/ ); redistribution is not addressed, so treated as not allowed. Source: JEPX. | Fetch script only |
+
+Gate times come from the JEPX trading rules: the spot market for day D closes at 10:00 on D-1, and the intraday market closes one hour before delivery.
+
+### 2. Landing zone and append-only raw archive
+
+Every download is stored byte for byte with a sidecar file: URL, fetch time, HTTP status, sha256. The grid operator revises past values without keeping history, so a file is stored again whenever its bytes change. That is the only way to keep a revision history at all.
+
+Rows are appended to `raw.*` and never updated. There is no `UPDATE`, `DELETE` or `MERGE` anywhere in the project: writes are append jobs or whole-table replacements of derived tables. Each row carries the time it became usable:
+
+- `raw.nwp_forecast.available_at`: when the forecast run could be downloaded.
+- `raw.area_actual.known_at`: when the actual for that slot was published.
+
+That time is set once, in SQL, at ingest ([sql/ingest](sql/ingest)):
+
+- Data that was already public before this archive started collecting (2026-12-12 04:00 UTC) gets a **modelled** time: run issue time plus 4 h 30 min for forecasts (3 h 30 min measured at the provider, plus a 1 h margin), slot end plus 1 h for actuals (12 to 42 min observed).
+- Data collected since then gets the **observed** fetch time.
+- A later copy of something already held always gets its own fetch time, so a re-download can never be back-dated.
+
+### 3. Validation and quarantine
+
+[sql/validate](sql/validate) checks every new batch: nulls, physical bounds (irradiance 0 to 1,400 W/m², solar output between -1% and 105% of capacity, and so on), unknown locations or variables, valid time not after issue time, values beyond the run's horizon, timestamps later than the fetch. Bad rows go to `raw.rejects` with the rule that caught them. A batch becomes visible downstream only after its rejects are written.
+
+On the real data this caught one thing: the provider returns the run of 2026-06-11 00:00 UTC with HTTP 200 and every value null. All 2,184 cells were quarantined and the as-of join used the previous run for those hours.
+
+### 4. Completeness grid
+
+[sql/checks/completeness_grid.sql](sql/checks/completeness_grid.sql) builds the grid of every cell that should exist (`issue_time × valid_time × variable × location`) from the run schedule and compares it with what arrived.
+
+Two different things can be missing, and they get different treatment:
+
+- **Cells missing inside a run that did arrive** means the load is corrupt. The pipeline stops.
+- **A whole run that the provider never delivered** is lateness, not corruption. The pipeline carries on and the gate decides whether there is enough to run the model.
+
+Real archive: 835 runs landed with 1,362,816 expected cells, 0 missing; 21 of 856 scheduled runs do not exist at the provider.
+
+### 5. One as-of join, in SQL
+
+[sql/tvf/asof_features.sql](sql/tvf/asof_features.sql) is a table function, `core.asof_features(first_day, last_day, clock)`. For each 30-minute slot it works out the decision time and then reads only rows with `available_at <= decision_ts` (forecasts) or `known_at <= decision_ts` (actuals), taking the latest forecast run that qualifies. [sql/tvf/labels_asof.sql](sql/tvf/labels_asof.sql) does the same for training labels: the latest published version of each slot at a cutoff.
+
+Training, backtest and the live forecast all call these two functions through [sql/queries](sql/queries). There is no time filtering in Python. A test fails the build if an as-of predicate appears in any other SQL file, or if pandas code filters on a time column.
+
+Each output row also carries `feature_asof_max`, the newest timestamp of anything that went into it, so "nothing is newer than the decision" can be checked on every row of the real data, and is.
+
+### 6. Model and baselines
+
+- **Model:** LightGBM, 24 features (irradiance mean, spread and per-location values from 7 grid points, cloud, temperature, wind, sun angle, clear-sky ratio, recent actuals), target = output as a share of capacity. Chosen because day-ahead solar is a tabular problem with strong interactions (irradiance × sun angle × season) that boosted trees learn from a few months of data, and it accepts missing lag features without imputation. Hyperparameters are fixed in code and were not tuned on the test window.
+- **Persistence:** the most recent value of the same slot that was *already published at the gate*. For a 10:00 gate that is yesterday's value for the early morning slots and the day before yesterday's for the rest. Plain "yesterday" would use values that do not exist yet.
+- **Climatology:** the mean of the same slot within ±15 days in *previous years*, as known at the gate.
+
+The model is trained on potential output (metered + curtailed). Curtailed slots are the sunniest ones; dropping them from training would teach the model that very sunny days produce less.
+
+### 7. Evaluation
+
+[sql/eval/per_slot_metrics.sql](sql/eval/per_slot_metrics.sql) computes nMAE, nRMSE and bias per 30-minute slot as a share of installed capacity, grouped by lead time and hour of day. Nothing is ever summed to a daily or monthly total first, because errors that cancel over a day still cost money in each slot.
+
+Curtailment is handled two ways, and both are reported:
+
+- **Metered view:** slots where the operator curtailed solar (published 出力制御量 > 0) are masked, and the rest are scored against metered output.
+- **Potential view:** all slots, scored against metered + curtailed output.
+
+The area total has no outage information, so no outage masking is possible at this level; that would need plant data.
+
+### 8. Airflow DAG with a deadline fallback
+
+[dags/pv_pit_backtest_dag.py](dags/pv_pit_backtest_dag.py), `pv_pit_backtest_dag`, scheduled 09:20 JST:
+
+`ingest → validate → transform → completeness_check → gate_check → train → backtest → forecast → report`
+
+`gate_check` is a branch. If the forecast inputs for tomorrow are not complete as of 10:00, the run skips the model and goes to `fallback_persistence`, so there is always a forecast on time. The DAG has no logic of its own: each task calls the `pvpit` command, which is installed in its own virtualenv in the image, and passes only the delivery date. Every cutoff is derived from that date in SQL, so re-running an old DAG run replays that day as it was.
+
+`make airflow-demo` builds the image and runs the DAG twice on a simulated archive: a normal day, and a day where the provider was down before the gate. CI does this on every push and checks which branch each run took.
+
+### 9. Terraform
+
+[infra/](infra) creates five datasets, 25 tables and the two table functions from the *same* `schemas/*.json` and `sql/tvf/*.sql` files the local engine uses, plus a pipeline service account that can run jobs and write these datasets and nothing else. A billing budget (`enable_budget_alert`) and keyless GitHub-to-GCP login (`enable_github_oidc`) are behind variables that default to off. Every BigQuery job sets `maximum_bytes_billed`.
+
+### 10. CI
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml): `ruff`, `mypy --strict`, `pytest`, an end-to-end run on a simulated archive, `terraform fmt -check`, `terraform init -lockfile=readonly -backend=false`, `terraform validate`, the DAG and the MLflow shadow run in Docker Compose, a gitleaks scan of the full history, and a check that the results below match the report files.
+
+## Leakage tests
+
+`make test` runs 67 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+
+| Test | What it proves |
+|:--|:--|
+| `test_forecast_available_at_0959_is_used_and_1001_is_not` | Two planted forecast runs, one available at 09:59 JST and one at 10:01. Only the 09:59 one reaches the features. |
+| `test_actual_known_at_0959_is_used_and_1001_is_not` | The same for actuals feeding persistence and lag features. |
+| `test_forecast_available_exactly_at_the_gate_is_used` | The boundary is `<=`, on purpose, and pinned. |
+| `test_persistence_takes_the_most_recent_slot_already_published` | Persistence is 24 h old for early slots and 48 h for late ones, never a value from the future. |
+| `test_every_feature_row_is_older_than_its_decision` | `feature_asof_max <= decision_ts` on every row. |
+| `test_training_set_only_contains_labels_published_by_the_cutoff` | The training set cannot contain a label published after the first gate of the test fold. |
+| `test_features_for_a_past_gate_do_not_change_when_newer_data_arrives` | Replay parity: features for an old gate are identical before and after later data, revisions and re-downloads are loaded. |
+| `test_labels_are_bitemporal` | A revised actual changes the label only for cutoffs after the revision was published. |
+| `test_1500_utc_is_the_date_rollover`, `test_slots_and_gate_match_zoneinfo` | Slot 0 starts at 15:00 UTC on D-1; month-end, year-end and leap-day dates agree with the timezone database. |
+| `test_the_asof_predicates_exist_in_exactly_one_place` | No second copy of the time logic in SQL or in Python. |
+| `test_gate_boundary_holds_on_bigquery`, `test_every_query_returns_the_same_rows_on_both_engines` | The same planted-row test and a full row-by-row comparison on real BigQuery. |
+
+Writing these tests found three real defects in my own first version, all fixed: a late re-download of an old run was back-dated to its issue time; a "fetched within 24 hours means live" rule back-dated late live fetches; and two identical backtests disagreed by up to 66 MW because parallel float sums differ in the last bit. [CLAIMS.md](CLAIMS.md) has the details.
+
+## Results
+
+<!-- results:start -->
+Test window: delivery days **2026-10-17 to 2026-12-11** (56 days, real data). Training starts 2026-05-14. Errors are per 30-minute slot, as a share of 9,960 MW installed capacity, over the sun-up hours (06:00 to 17:00 JST, 1232 slots). **47 of those slots were curtailed** and are masked in the metered view. On 3 delivery days the forecast inputs were incomplete at the gate and the fallback chain served some or all slots; those slots are scored like any other.
+
+### Summary
+
+| run | model | nMAE (potential) | nRMSE (potential) | bias (potential) | nMAE (metered, curtailed masked) | skill vs persistence |
+|:--|:--|--:|--:|--:|--:|--:|
+| Day-ahead, one split (train once before the test window) | lightgbm | 4.77% | 6.69% | -0.82% | 4.70% | 65% |
+|  | persistence | 13.70% | 20.20% | 0.85% | 13.63% |  |
+|  | climatology | 9.59% | 13.47% | 0.82% | 9.07% | 30% |
+| Day-ahead, walk-forward (retrain every 7 delivery days) | lightgbm | 4.57% | 6.60% | -0.01% | 4.50% | 67% |
+|  | persistence | 13.70% | 20.20% | 0.85% | 13.63% |  |
+|  | climatology | 9.59% | 13.47% | 0.82% | 9.07% | 30% |
+| Intraday gate (1 h before each slot), walk-forward | lightgbm | 3.98% | 5.66% | -0.31% | 3.88% | 66% |
+|  | persistence | 11.68% | 17.67% | 0.47% | 11.77% |  |
+|  | climatology | 9.59% | 13.47% | 0.82% | 9.07% | 18% |
+
+### Per slot, by lead time and hour of day (day-ahead, walk-forward, curtailed slots masked)
+
+`lead_hour` is hours from the 10:00 JST gate to the slot. `masked` is the number of curtailed slots left out of that row.
+
+|   lead_hour |   hour_jst | nMAE_lightgbm   | nMAE_persistence   | nMAE_climatology   | nRMSE_lightgbm   | nBias_lightgbm   |   slots |   masked | skill_vs_persistence   |
+|------------:|-----------:|:----------------|:-------------------|:-------------------|:-----------------|:-----------------|--------:|---------:|:-----------------------|
+|          20 |          6 | 0.60%           | 1.02%              | 0.86%              | 0.92%            | -0.27%           |     112 |        0 | 41.14%                 |
+|          21 |          7 | 2.69%           | 6.22%              | 5.28%              | 3.19%            | -0.50%           |     112 |        0 | 56.71%                 |
+|          22 |          8 | 4.85%           | 12.64%             | 10.00%             | 6.01%            | -0.59%           |     106 |        6 | 61.64%                 |
+|          23 |          9 | 6.68%           | 20.83%             | 13.61%             | 8.29%            | 0.05%            |     106 |        6 | 67.91%                 |
+|          24 |         10 | 7.39%           | 25.09%             | 16.29%             | 9.41%            | 0.92%            |     103 |        9 | 70.53%                 |
+|          25 |         11 | 7.25%           | 25.46%             | 16.76%             | 9.35%            | 1.52%            |     104 |        8 | 71.53%                 |
+|          26 |         12 | 6.97%           | 24.04%             | 15.02%             | 9.07%            | 1.75%            |     102 |       10 | 71.01%                 |
+|          27 |         13 | 6.37%           | 19.07%             | 12.02%             | 8.18%            | 0.86%            |     106 |        6 | 66.60%                 |
+|          28 |         14 | 4.88%           | 13.08%             | 8.22%              | 5.85%            | -0.31%           |     110 |        2 | 62.73%                 |
+|          29 |         15 | 2.42%           | 5.37%              | 3.52%              | 3.07%            | -0.47%           |     112 |        0 | 54.96%                 |
+|          30 |         16 | 0.30%           | 0.47%              | 0.33%              | 0.50%            | -0.05%           |     112 |        0 | 36.94%                 |
+
+The same table against potential output (nothing masked) and for the other runs is in [reports/duckdb](reports/duckdb).
+
+### Error valued at the day-ahead price (day-ahead, walk-forward, all 48 slots)
+
+| model_name   |   slots |   priced_slots |   mean_price_jpy_per_kwh | nmae_price_weighted   | nmae_unweighted   |   error_value_million_jpy |
+|:-------------|--------:|---------------:|-------------------------:|:----------------------|:------------------|--------------------------:|
+| climatology  |    2688 |           2688 |                    26.56 | 3.57%                 | 4.4%              |                   12688.3 |
+| lightgbm     |    2688 |           2688 |                    26.56 | 1.62%                 | 2.1%              |                    5760.7 |
+| persistence  |    2688 |           2688 |                    26.56 | 5.05%                 | 6.28%             |                   17960.8 |
+
+### Champion versus challenger (shadow, same slices)
+
+Challenger `lightgbm_l1` differs only by `{"objective": "regression_l1"}`. nMAE (potential): champion 4.57%, challenger 4.38%. Decision by the written rule: **promote_challenger** (nMAE gain +4.1% with absolute bias change +0.05% of capacity). Both runs carry slice fingerprint `9b6f3d32808be608` in MLflow.
+
+### Same SQL on BigQuery
+
+The same two day-ahead runs on live BigQuery (day_ahead_single_split, day_ahead_walk_forward) were scored on the same slices (identical slice fingerprints) and every per-slot metric agrees with the DuckDB run to within 2.2e-16. A full build plus the single-split backtest took 25 query jobs and scanned 0.87 GB.
+<!-- results:end -->
+
+Read these with the Limitations below in mind. In particular: seven months of history, a test window in autumn and early winter, and availability times that are modelled for everything collected before 12 December 2026.
+
+## Limitations
+
+- **Short history.** True as-issued forecast runs for this model exist only from 2026-05-12. Training covers late spring to autumn; the test window is 17 October to 11 December. There is no full seasonal cycle and no snow season in training.
+- **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times.
+- **Actuals are preliminary values as of the download.** The operator's earlier revisions cannot be recovered. For the backfilled period the replay reproduces *timing*, not the revision state on the day.
+- **Area total only.** No plant data, so no outage masking. "Potential" output relies on the operator's published curtailment estimate. On 10 and 11 November 2026 the source reported a flat 17 MW through the night; it is kept as published.
+- **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified.
+- **Coarse weather input.** Seven grid points at prefectural capitals, not weighted by where the panels are. Hourly forecasts are applied to both half-hour slots without interpolation.
+- **Untuned point forecast.** Fixed hyperparameters, no probabilistic output.
+- **The promotion decision used the test window.** The shadow comparison and the reported test window are the same 56 days, so those days are not an unbiased estimate for the promoted challenger.
+- **Price weighting is a proxy.** Errors are valued at the day-ahead area price as if the whole area were one balancing group. Real cost depends on imbalance prices, which are not ingested.
+- **The intraday run changes only the clock.** It uses the newest forecast run and same-slot history available one hour before delivery, but not the last few observed slots as features, and its persistence baseline is same-slot, not latest-observation. It understates what an intraday model can do.
+- **What was not run.** Docker is not installed on my machine, so the Compose stack (Airflow, MLflow) is verified in GitHub Actions only, with `airflow dags test` on a simulated archive; the scheduler was not left running for days. The DAG runs the DuckDB engine; the BigQuery engine was run from the command line. The Terraform budget and GitHub OIDC resources pass `validate` but were not applied.
+- **Provider holes.** 21 of 856 scheduled runs are absent at the provider and one is empty. In the test window this put three delivery days partly or fully on the fallback chain.
+
+## What I'd do in production
+
+**Promotion ladder: backtest → shadow → live.** A candidate first has to pass the leakage tests and beat the champion in a walk-forward backtest on the as-of archive. Then it runs in shadow at every real gate for several weeks: its forecasts are stored, not served, and compared with the champion on the same slices by a rule written down in advance (here: at least 2% lower nMAE and no more than 0.2% of capacity extra absolute bias). Going live is moving the `champion` alias in the model registry; rolling back is moving it back. The shadow window must be separate from the window used to report skill.
+
+**Lead-time drift monitoring.** Track nMAE and bias per lead hour and hour of day against a trailing reference, and alert on bias first, because a biased forecast is a standing position in the market. Next to model error, watch the inputs: how late each forecast run arrived, the share of slots served by a fallback rung, rejects per batch, and how much actuals move between revisions.
+
+**Retraining triggers.** A weekly walk-forward retrain by schedule, plus event triggers: a weather-model upgrade at the provider (its error characteristics change, so retrain on post-upgrade runs, down-weight older ones, and re-run the backtest on the new regime only), a step in installed capacity, a sustained bias beyond a threshold, and season changes such as first snow.
+
+**Imbalance cost weighting.** Replace the spot-price proxy with the imbalance price minus the spot price for each slot. Being short and being long cost different amounts, so the forecast should become a quantile forecast and the bid the cost-optimal quantile, not the mean.
+
+**Deadline fallback chain.** Fresh model run → model on the previous forecast run if it is recent enough → persistence → climatology → zero. Every forecast row already records which rung served it (`served_by`). In production each non-model rung raises an alert, the DAG has an SLA ahead of the gate, and a fallback forecast is computed early so there is always something ready to submit.
+
+**Platform.** Managed Airflow, a GCS landing zone with object versioning, partitioned tables (off here because the free sandbox expires partitions after 60 days), Terraform applied from CI through keyless OIDC, contracts on the source file formats, and a longer live collection period so availability times are observed, not modelled.
+
+## Repository map
+
+```
+sql/tvf/          the as-of join (the only place time rules live)
+sql/ingest/       availability stamping        sql/validate/   quarantine rules
+sql/checks/       completeness grid, gate      sql/eval/       per-slot metrics, price weighting
+schemas/          table definitions, shared by Terraform and the local engine
+src/pvpit/        engine (DuckDB / BigQuery), ingest, features, model, backtest, shadow, CLI
+dags/             the Airflow DAG              docker/         Compose stack and smoke tests
+infra/            Terraform                    tests/          the test suites
+reports/          outputs of the real runs     scripts/        README results renderer
+```
+
+More: [DESIGN.md](DESIGN.md) (design decisions, and where the obvious approach leaks), [CLAIMS.md](CLAIMS.md) (evidence for every claim).
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), model data by the Japan Meteorological Agency. Area supply and demand data: Tohoku Electric Power Network. Market data: JEPX. Code: MIT licence.

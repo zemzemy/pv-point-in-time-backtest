@@ -1,7 +1,7 @@
 # One command each. `uv` provides Python 3.12 and the locked dependencies.
 # On Windows without make, run the command on the right-hand side directly.
 
-.PHONY: demo demo-bq test test-bq lint fetch walk-forward intraday shadow tf-check airflow-demo secrets
+.PHONY: demo demo-bq test test-bq lint fetch walk-forward intraday shadow results tf-check airflow-demo secrets
 
 demo:            ## build the warehouse from the landing zone and print the backtest table
 	uv run pvpit demo
@@ -18,7 +18,7 @@ shadow:          ## champion vs challenger on identical slices, logged to MLflow
 demo-bq:         ## the same pipeline on BigQuery (needs infra/ applied and PVPIT_BQ_PROJECT)
 	uv run --extra bigquery pvpit --engine bigquery demo
 
-fetch:           ## download the public source data into data/landing (about 80 minutes, rate limited)
+fetch:           ## download the public source data into data/landing (one to two hours, rate limited)
 	uv run python -m pvpit.ingest.fetch_tohoku
 	uv run python -m pvpit.ingest.fetch_jepx
 	uv run python -m pvpit.ingest.fetch_openmeteo
@@ -33,6 +33,9 @@ lint:
 	uv run ruff format --check .
 	uv run ruff check .
 	uv run mypy
+
+results:         ## rewrite the README results block from reports/
+	uv run python scripts/render_results.py
 
 tf-check:        ## what CI runs for infra/
 	terraform -chdir=infra fmt -check -recursive

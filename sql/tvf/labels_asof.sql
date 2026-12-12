@@ -2,7 +2,7 @@
 --
 -- Labels are bitemporal too. A model trained at time T may only learn from actuals published
 -- by T, so the training set calls this with the training cutoff and the evaluation calls it
--- with the report time. The embargo is this predicate, not a hand-picked gap in Python.
+-- with the report time. The embargo is this predicate, not a hand-picked number of days in Python.
 SELECT
   area,
   slot_start,

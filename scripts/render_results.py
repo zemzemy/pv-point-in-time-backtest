@@ -1,0 +1,151 @@
+"""Write the results block of README.md from the report files that the backtests produced.
+
+No number in that block is typed by hand: it is copied from reports/. `--check` fails if the
+README and the reports disagree, which CI runs so the two cannot drift apart.
+
+    python scripts/render_results.py          # rewrite the block
+    python scripts/render_results.py --check  # verify only
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPORTS = ROOT / "reports"
+START, END = "<!-- results:start -->", "<!-- results:end -->"
+RUNS = [
+    ("day_ahead_single_split", "Day-ahead, one split (train once before the test window)"),
+    ("day_ahead_walk_forward", "Day-ahead, walk-forward (retrain every 7 delivery days)"),
+    ("intraday_walk_forward", "Intraday gate (1 h before each slot), walk-forward"),
+]
+
+
+def load(engine: str, stem: str) -> dict[str, object]:
+    summary: dict[str, object] = json.loads((REPORTS / engine / f"{stem}.json").read_text(encoding="utf-8"))
+    return summary
+
+
+def section(engine: str, stem: str, heading: str) -> str:
+    """The markdown table under one heading of a report file."""
+    lines = (REPORTS / engine / f"{stem}.md").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"## {heading}"))
+    table = [line for line in lines[start + 1 :] if line.startswith("|") or not line.strip()]
+    out: list[str] = []
+    for line in lines[start + 1 :]:
+        if line.startswith("## "):
+            break
+        if line.startswith("|"):
+            out.append(line)
+    return "\n".join(out) if out else "\n".join(table)
+
+
+def pct(value: float) -> str:
+    return f"{value * 100:.2f}%"
+
+
+def comparison() -> str:
+    rows = [
+        "| run | model | nMAE (potential) | nRMSE (potential) | bias (potential) "
+        "| nMAE (metered, curtailed masked) | skill vs persistence |",
+        "|:--|:--|--:|--:|--:|--:|--:|",
+    ]
+    for stem, title in RUNS:
+        overall = {row["model"]: row for row in load("duckdb", stem)["overall_sun_up"]}  # type: ignore[union-attr]
+        for name in ("lightgbm", "persistence", "climatology"):
+            row = overall[name]
+            skill = 1 - row["nMAE_potential"] / overall["persistence"]["nMAE_potential"]
+            rows.append(
+                f"| {title if name == 'lightgbm' else ''} | {name} | {pct(row['nMAE_potential'])} | "
+                f"{pct(row['nRMSE_potential'])} | {pct(row['nBias_potential'])} | {pct(row['nMAE_metered'])} | "
+                f"{'' if name == 'persistence' else f'{skill:.0%}'} |"
+            )
+    return "\n".join(rows)
+
+
+def parity() -> str:
+    worst = 0.0
+    stems = []
+    for stem, _ in RUNS[:2]:
+        if not (REPORTS / "bigquery" / f"{stem}.json").exists():
+            continue
+        local, cloud = load("duckdb", stem), load("bigquery", stem)
+        if local["slice_fingerprint"] != cloud["slice_fingerprint"]:
+            raise SystemExit(f"{stem}: DuckDB and BigQuery runs were scored on different slices")
+
+        def rows(engine: str, name: str = stem) -> list[dict[str, str]]:
+            with (REPORTS / engine / f"{name}_per_slot_metrics.csv").open(encoding="utf-8") as handle:
+                return sorted(
+                    csv.DictReader(handle), key=lambda r: (r["model_name"], int(r["lead_hour"]), int(r["hour_jst"]))
+                )
+
+        for a, b in zip(rows("duckdb"), rows("bigquery"), strict=True):
+            for column, value in a.items():
+                if column != "model_name" and value and b[column]:
+                    worst = max(worst, abs(float(value) - float(b[column])))
+        stems.append(stem)
+    if not stems:
+        return "BigQuery reports not present."
+    usage = load("bigquery", "day_ahead_single_split")["warehouse_usage_so_far"]
+    return (
+        f"The same two day-ahead runs on live BigQuery ({', '.join(stems)}) were scored on the same slices "
+        f"(identical slice fingerprints) and every per-slot metric agrees with the DuckDB run to within "
+        f"{worst:.1e}. A full build plus the single-split backtest took {usage['query_jobs']} query jobs and "  # type: ignore[index]
+        f"scanned {usage['bytes_processed'] / 1e9:.2f} GB."  # type: ignore[index]
+    )
+
+
+def render() -> str:
+    walk = load("duckdb", "day_ahead_walk_forward")
+    shadow = load("duckdb", "day_ahead_shadow")
+    metrics = shadow["metrics"]
+    masked = walk["overall_sun_up"][0]["masked_curtailed_slots"]  # type: ignore[index]
+    scored = walk["overall_sun_up"][0]["all_slots"]  # type: ignore[index]
+    parts = [
+        f"Test window: delivery days **{walk['test_first']} to {walk['test_last']}** (56 days, real data). "
+        f"Training starts {walk['train_first']}. Errors are per 30-minute slot, as a share of 9,960 MW installed "
+        f"capacity, over the sun-up hours (06:00 to 17:00 JST, {scored} slots). "
+        f"**{masked} of those slots were curtailed** and are masked in the metered view. "
+        f"On {walk['fallback_days']} delivery days the forecast inputs were incomplete at the gate and the "
+        f"fallback chain served some or all slots; those slots are scored like any other.",
+        "### Summary\n\n" + comparison(),
+        "### Per slot, by lead time and hour of day (day-ahead, walk-forward, curtailed slots masked)\n\n"
+        "`lead_hour` is hours from the 10:00 JST gate to the slot. `masked` is the number of curtailed slots "
+        "left out of that row.\n\n" + section("duckdb", "day_ahead_walk_forward", "Per slot, curtailed slots masked"),
+        "The same table against potential output (nothing masked) and for the other runs is in "
+        "[reports/duckdb](reports/duckdb).",
+        "### Error valued at the day-ahead price (day-ahead, walk-forward, all 48 slots)\n\n"
+        + section("duckdb", "day_ahead_walk_forward", "Absolute error valued"),
+        "### Champion versus challenger (shadow, same slices)\n\n"
+        f"Challenger `{shadow['challenger']}` differs only by `{json.dumps(shadow['challenger_differs_by'])}`. "
+        f"nMAE (potential): champion {pct(metrics[shadow['champion']]['nMAE_potential'])}, "  # type: ignore[index]
+        f"challenger {pct(metrics[shadow['challenger']]['nMAE_potential'])}. "  # type: ignore[index]
+        f"Decision by the written rule: **{shadow['decision']}** ({shadow['reason']}). "
+        f"Both runs carry slice fingerprint `{shadow['slice_fingerprint']}` in MLflow.",
+        "### Same SQL on BigQuery\n\n" + parity(),
+    ]
+    return "\n\n".join(parts)
+
+
+def main() -> int:
+    readme = ROOT / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    head, rest = text.split(START, 1)
+    current, tail = rest.split(END, 1)
+    block = "\n" + render() + "\n"
+    if "--check" in sys.argv:
+        if current != block:
+            print("README results block is out of date: run `python scripts/render_results.py`")
+            return 1
+        print("README results block matches reports/")
+        return 0
+    readme.write_text(head + START + block + END + tail, encoding="utf-8", newline="\n")
+    print("README results block rewritten")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

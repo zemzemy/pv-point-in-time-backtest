@@ -29,6 +29,8 @@ jobs:
       - run: make test
         env:
           MLFLOW_DISABLE_AGENT_HINT: "1"
+      - name: README results match the committed report files
+        run: uv run python scripts/render_results.py --check
       - name: End-to-end on a simulated archive (DuckDB)
         env:
           PVPIT_LIVE_SINCE: "2026-04-01T00:00:00+00:00"

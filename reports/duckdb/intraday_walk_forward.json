@@ -1,0 +1,88 @@
+{
+  "run_id": "intraday-20261212T061801Z-e8c60a",
+  "engine": "duckdb",
+  "clock": "intraday",
+  "train_first": "2026-05-14",
+  "test_first": "2026-10-17",
+  "test_last": "2026-12-11",
+  "folds": 8,
+  "training_rows": [
+    7484,
+    7820,
+    8156,
+    8492,
+    8796,
+    9132,
+    9468,
+    9790
+  ],
+  "fallback_days": 3,
+  "slice_fingerprint": "6b92d99f58787d36",
+  "overall_sun_up": [
+    {
+      "model": "lightgbm",
+      "scored_slots": 1185,
+      "masked_curtailed_slots": 47,
+      "nMAE_metered": 0.0388389481,
+      "nRMSE_metered": 0.0555343324,
+      "nBias_metered": -0.0006879212,
+      "all_slots": 1232,
+      "nMAE_potential": 0.0398434986,
+      "nRMSE_potential": 0.0565723491,
+      "nBias_potential": -0.0031479085
+    },
+    {
+      "model": "persistence",
+      "scored_slots": 1185,
+      "masked_curtailed_slots": 47,
+      "nMAE_metered": 0.1176545846,
+      "nRMSE_metered": 0.1787321316,
+      "nBias_metered": 0.0084061139,
+      "all_slots": 1232,
+      "nMAE_potential": 0.1167576149,
+      "nRMSE_potential": 0.1766901786,
+      "nBias_potential": 0.0046888854
+    },
+    {
+      "model": "climatology",
+      "scored_slots": 1185,
+      "masked_curtailed_slots": 47,
+      "nMAE_metered": 0.0907355747,
+      "nRMSE_metered": 0.1289428097,
+      "nBias_metered": 0.017438428,
+      "all_slots": 1232,
+      "nMAE_potential": 0.0958850365,
+      "nRMSE_potential": 0.1347125479,
+      "nBias_potential": 0.0081621982
+    }
+  ],
+  "price_weighted": [
+    {
+      "model_name": "climatology",
+      "slots": 2688,
+      "priced_slots": 2688,
+      "mean_price_jpy_per_kwh": 26.5604203869,
+      "error_value_jpy": 12688250962.500006,
+      "nmae_price_weighted": 0.0356868494,
+      "nmae_unweighted": 0.0439828631
+    },
+    {
+      "model_name": "lightgbm",
+      "slots": 2688,
+      "priced_slots": 2688,
+      "mean_price_jpy_per_kwh": 26.5604203869,
+      "error_value_jpy": 4708934839.0534525,
+      "nmae_price_weighted": 0.0132443036,
+      "nmae_unweighted": 0.0182960045
+    },
+    {
+      "model_name": "persistence",
+      "slots": 2688,
+      "priced_slots": 2688,
+      "mean_price_jpy_per_kwh": 26.5604203869,
+      "error_value_jpy": 15723118480.0,
+      "nmae_price_weighted": 0.0442226878,
+      "nmae_unweighted": 0.0535484572
+    }
+  ]
+}
