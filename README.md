@@ -3,7 +3,7 @@
 Point-in-time replay and backtest for day-ahead solar generation forecasts in the Tohoku area of Japan.
 
 - **Problem:** a backtest that reads data which was not yet published at decision time reports an accuracy the live system cannot reach.
-- **Approach:** an append-only archive that records when each value became known, and one SQL function that training, backtest and the live forecast all read through.
+- **Approach:** an append-only archive that records when each value became known, and two SQL functions, one for features and one for labels, that training, backtest and the live forecast all read through.
 <!-- headline:start -->
 - **Result:** on 56 test days of real data (2026-10-17 to 2026-12-11), the day-ahead forecast is off by 4.6% of installed capacity per half-hour slot (nMAE, sun-up hours), against 9.6% for climatology and 13.7% for persistence.
 <!-- headline:end -->
@@ -19,7 +19,7 @@ Every result in this README was produced by the code in this repository; [CLAIMS
 
 A day-ahead bid for delivery day D must be in by 10:00 Japan time on D-1. A backtest is only honest if every feature and every training label is exactly what was available at that moment. The usual way this goes wrong is quiet: a forecast run that was issued before the gate but published after it, yesterday's actual that was not out yet, a label that was revised later. The model looks better in the backtest than it will ever be live.
 
-So the core of this project is not the model. It is an archive that remembers *when each value became known*, and one SQL function that answers "what did we know at 10:00?" for training, backtest and the live forecast alike.
+So the core of this project is not the model. It is an archive that remembers *when each value became known*, and two SQL functions, one for features and one for labels, that answer "what did we know at 10:00?" for training, backtest and the live forecast alike.
 
 ```mermaid
 flowchart LR
