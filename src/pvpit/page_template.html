@@ -261,7 +261,7 @@ const headline = (name) => (D.headline.find((row) => row.model === name) || {}).
 
 function renderChips() {
   const m = D.meta, box = $("chips"), usableAfter = (m.measured_latency_minutes + m.latency_margin_minutes) / 60;
-  $("gatelimits").textContent = "What this replay can and cannot show: for history loaded in one go, publication times are modelled (a forecast run counts as usable " + usableAfter + " h after its issue time, an actual a fixed delay after its slot ends), and the values are the revisions available at download, not necessarily those of that morning. The cutoff is market close, 10:00. The daily run in step 5 starts at 09:20, so a live run would see slightly less than this picture.";
+  $("gatelimits").textContent = "What this replay can and cannot show: for history loaded in one go, publication times are modelled (a forecast run counts as usable " + usableAfter + " h after its issue time, an actual a fixed delay after its slot ends), and the values are the revisions available at download, not necessarily those of that morning. The cutoff is market close, 10:00, and with the modelled one-hour delay the 08:00 and 08:30 actuals of the gate day count as known at 09:30 and 10:00. A cutoff at 09:20 would leave both out. The daily run in step 5 starts at 09:20, which is a start time and not a data cutoff: it sees what its load task had fetched, so a live run can see up to two morning actuals fewer than this picture.";
   const add = (label, value) => { const c = el("span", { class: "chip" }, box, label + " "); el("b", {}, c, value); };
   add("Personal project,", "public data only");
   add("Test window", dayLabel(m.test_first).slice(4) + " to " + dayLabel(m.test_last).slice(4));
@@ -473,9 +473,9 @@ function barRows(holder, rows, mainName, digits) {
 function renderResult() {
   const m = D.meta;
   $("resulttitle").textContent = "The result over " + m.test_days + " real test days";
-  let allSlots = 0, fallbackSlots = 0;
-  for (const day of D.days) for (const rung in day.served_by) { allSlots += day.served_by[rung]; if (rung !== "model") fallbackSlots += day.served_by[rung]; }
-  $("headnote").textContent = "Walk-forward" + (m.fold_days ? ", retrained every " + m.fold_days + " days" : "") + (m.folds ? ", " + m.folds + " folds" : "") + ". Lower is better." + (fallbackSlots ? " " + count(fallbackSlots) + " of " + count(allSlots) + " slots were written by the persistence fallback, slot by slot, and count in the first bar. The daily run in step 5 switches the whole day instead, so this is not an exact score of that policy." : "");
+  const tally = (field) => { let all = 0, fallback = 0; for (const day of D.days) for (const rung in day[field]) { all += day[field][rung]; if (rung !== "model") fallback += day[field][rung]; } return [all, fallback]; };
+  const [allSlots, fallbackSlots] = tally("served_by"), [scoredSlots, scoredFallback] = tally("served_by_sun_up");
+  $("headnote").textContent = "Walk-forward" + (m.fold_days ? ", retrained every " + m.fold_days + " days" : "") + (m.folds ? ", " + m.folds + " folds" : "") + ". Lower is better." + (fallbackSlots ? " The fallback chain wrote " + count(fallbackSlots) + " of the " + count(allSlots) + " slots, slot by slot. The bars score only the daylight slots: " + count(scoredFallback) + " of those " + count(scoredSlots) + " are fallback slots, and they count in the first bar. The daily run in step 5 switches the whole day instead, so this is not an exact score of that policy." : "");
   barRows($("headbars"), [
     { key: "lightgbm", name: "Forecast as served", value: headline("lightgbm") },
     { key: "climatology", name: "Climatology", value: headline("climatology") },

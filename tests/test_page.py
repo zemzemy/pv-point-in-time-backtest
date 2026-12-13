@@ -154,6 +154,17 @@ def test_the_page_shows_the_stored_predictions_and_agrees_with_the_report(
     assert data["archive"]["forecast_runs"] == 120
 
 
+def test_fallback_slots_are_counted_over_the_whole_day_and_over_the_scored_hours() -> None:
+    """The headline error counts only the sun-up hours, so a fallback slot at night is not in it."""
+    hours = list(range(6, 17))
+    night_only = [{"slot": index, "served_by": "persistence" if index < 12 else "model"} for index in range(48)]
+    whole, scored = page.served_counts(night_only, hours)
+    assert whole == {"persistence": 12, "model": 36}
+    assert scored == {"model": 22}
+    all_day = [{"slot": index, "served_by": "persistence"} for index in range(48)]
+    assert page.served_counts(all_day, hours) == ({"persistence": 48}, {"persistence": 22})
+
+
 def test_the_page_refuses_numbers_that_differ_from_the_report(archive: DuckDBEngine, published: dict[str, Any]) -> None:
     tampered = json.loads(json.dumps(published))
     tampered["overall_sun_up"][0]["nMAE_potential"] += 0.001

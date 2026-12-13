@@ -220,6 +220,21 @@ def _slots(
     return rows
 
 
+def served_counts(slots: list[dict[str, Any]], hours: list[int]) -> tuple[dict[str, int], dict[str, int]]:
+    """Slots of one day by the rung of the fallback chain that wrote them: over the whole day, and
+    over the sun-up hours, which are the only slots the headline error counts."""
+    whole: dict[str, int] = {}
+    scored: dict[str, int] = {}
+    for slot in slots:
+        if slot["served_by"] is None:
+            continue
+        rung = str(slot["served_by"])
+        whole[rung] = whole.get(rung, 0) + 1
+        if int(slot["slot"]) // 2 in hours:
+            scored[rung] = scored.get(rung, 0) + 1
+    return whole, scored
+
+
 def collect(
     engine: Engine, walk: dict[str, Any], sensitivity: dict[str, Any] | None, report_time: datetime | None = None
 ) -> dict[str, Any]:
@@ -237,9 +252,8 @@ def collect(
     first, last = date.fromisoformat(walk["test_first"]), date.fromisoformat(walk["test_last"])
     test_days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
     check_coverage(stored, test_days)
-    daily, overall = _daily_nmae(
-        engine, run_id, [int(hour) for hour in walk["sun_up_hours_jst"]], test_days, report_time
-    )
+    hours = [int(hour) for hour in walk["sun_up_hours_jst"]]
+    daily, overall = _daily_nmae(engine, run_id, hours, test_days, report_time)
     _check_against_report(overall, walk)
 
     features = load_features(engine, first, last, CLOCK)
@@ -251,12 +265,13 @@ def collect(
     for key, day_features in features.groupby("delivery_date", sort=True):
         day = to_date(key)
         slots = _slots(day, day_features, predictions, final)
-        served = pd.Series([slot["served_by"] for slot in slots]).value_counts()
+        served, served_sun_up = served_counts(slots, hours)
         days.append(
             {
                 "delivery_date": str(day),
                 "nmae": {name: _number(daily.at[day, name], 12) for name in report.MODELS},
-                "served_by": {str(rung): int(count) for rung, count in served.items()},
+                "served_by": served,
+                "served_by_sun_up": served_sun_up,
                 "slots": slots,
                 "gate": _gate_view(engine, day, day_features, runs, final),
             }
