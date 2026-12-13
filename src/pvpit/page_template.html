@@ -596,7 +596,7 @@ function renderFlow() {
     ["Validate", "Bad rows are quarantined; missing cells stop the run.", count(a.rejected_rows) + " rows quarantined", "sql/validate/  sql/checks/completeness_grid.sql", false],
     ["As-of join", "Two SQL functions: the only place that answers what a gate may see.", "read by training, backtest and the live forecast", "sql/tvf/asof_features.sql  sql/tvf/labels_asof.sql", true],
     ["Model", "LightGBM against climatology and persistence.", pct(headline("lightgbm")) + " against " + pct(headline("climatology")) + " and " + pct(headline("persistence")), "src/pvpit/model.py  src/pvpit/backtest.py", false],
-    ["Airflow DAG", "Still writes a forecast when inputs are late or a task fails.", "three paths, tested in CI", "dags/pv_pit_backtest_dag.py", false],
+    ["Airflow DAG", "Falls back to persistence when inputs are late or a task fails.", "three paths, tested in CI", "dags/pv_pit_backtest_dag.py", false],
   ];
   steps.forEach((step, i) => {
     if (i) el("div", { class: "arrow" }, flow, "→");
