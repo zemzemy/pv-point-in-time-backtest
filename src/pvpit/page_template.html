@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A time machine for day-ahead solar forecasts</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #0f2a47; --text: #1c2430; --muted: #5b6672; --line: #e3e7ec; --panel: #f5f7fa; --surface: #ffffff;
+  --model: #257de0; --pers: #f47230; --clim: #00b894; --actual: #1c2430; --rest: #a9b4c2;
+  --known: #0a8a3a; --known-bg: #e6f4ec; --later: #c9393a; --later-bg: #fbeceb; --target: #b97a00; --target-bg: #fdf3dc;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+header.top { border-top: 8px solid var(--ink); padding: 28px 0 8px; }
+h1 { margin: 0 0 8px; font-size: 34px; line-height: 1.15; color: var(--ink); }
+.lede { margin: 0; max-width: 860px; font-size: 17px; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: 13px; color: var(--muted); background: var(--panel); }
+.chip b { color: var(--text); font-weight: 600; }
+nav.steps { position: sticky; top: 0; z-index: 5; background: rgba(255,255,255,.96); border-bottom: 1px solid var(--line); margin-top: 18px; }
+nav.steps .wrap { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+nav.steps a { padding: 10px 12px; font-size: 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+nav.steps a:hover { color: var(--ink); border-bottom-color: var(--ink); }
+nav.steps .now { margin-left: auto; font-size: 14px; color: var(--ink); font-weight: 600; }
+section { padding: 34px 0 6px; scroll-margin-top: 48px; }
+.kicker { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin: 0 0 4px; }
+h2 { margin: 0 0 6px; font-size: 24px; color: var(--ink); }
+.say { margin: 0 0 14px; max-width: 880px; color: var(--muted); }
+.card { background: var(--panel); border-radius: 14px; padding: 18px 20px; }
+.card.plain { background: var(--surface); border: 1px solid var(--line); }
+svg { display: block; width: 100%; height: auto; }
+svg text { font-family: inherit; }
+.controls { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; flex-wrap: wrap; }
+button, select { font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid #c9d1db; border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--ink); }
+button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin: 6px 0 8px; }
+.key { display: inline-flex; align-items: center; gap: 7px; }
+.key i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; background: var(--rest); }
+.key i.box { width: 12px; height: 12px; border-radius: 3px; }
+.key i.dot { width: 12px; height: 12px; border-radius: 50%; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.tile .label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+.tile .value { font-size: 20px; font-weight: 700; color: var(--ink); margin-top: 2px; }
+.tile .note { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.grid2 { display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; }
+h3 { margin: 0 0 2px; font-size: 16px; color: var(--ink); }
+.small { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+.bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 8px 12px; align-items: center; font-size: 14px; }
+.bars .track { height: 14px; }
+.bars .fill { height: 14px; border-radius: 0 4px 4px 0; background: var(--rest); }
+.bars .fill.main { background: var(--model); }
+.bars .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+.bars .name.main { font-weight: 700; }
+.bars.stack { grid-template-columns: 1fr max-content; gap: 2px 12px; }
+.bars.stack .name { grid-column: 1 / -1; margin-top: 6px; font-size: 13px; }
+.flow { display: flex; align-items: stretch; gap: 0; margin-top: 8px; }
+.flow .step { flex: 1; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.flow .step.core { background: var(--ink); border-color: var(--ink); color: #fff; }
+.flow .step.core .file, .flow .step.core .what { color: #cfdaea; }
+.flow .arrow { align-self: center; padding: 0 6px; color: var(--muted); font-size: 20px; }
+.flow .name { font-weight: 700; font-size: 16px; }
+.flow .what { font-size: 13px; color: var(--muted); margin: 2px 0 6px; }
+.flow .count { font-size: 13px; font-weight: 600; }
+.flow .file { font: 12px/1.4 Consolas, "Cascadia Mono", monospace; color: var(--muted); margin-top: 6px; word-break: break-all; }
+details { margin-top: 10px; }
+summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+table { border-collapse: collapse; font-size: 13px; margin-top: 8px; width: 100%; }
+th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+#tip { position: fixed; z-index: 20; pointer-events: none; background: #fff; border: 1px solid #c9d1db; border-radius: 10px; box-shadow: 0 6px 20px rgba(15,42,71,.14); padding: 8px 10px; font-size: 13px; max-width: 320px; display: none; }
+#tip .head { font-weight: 700; color: var(--ink); margin-bottom: 3px; }
+#tip .row { display: flex; justify-content: space-between; gap: 16px; }
+#tip .row b { font-variant-numeric: tabular-nums; }
+#tip .row span { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+#tip .row span i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
+.outcome { margin-top: 10px; font-size: 15px; }
+.outcome b { color: var(--ink); }
+footer { margin: 36px 0 40px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+code { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--panel); padding: 1px 5px; border-radius: 5px; }
+@media (max-width: 900px) { .tiles, .grid3, .grid2 { grid-template-columns: 1fr; } .flow { flex-direction: column; } .flow .arrow { transform: rotate(90deg); } }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <h1>A time machine for day-ahead solar forecasts</h1>
+  <p class="lede">A backtest is honest only if it sees what was known when the bid was placed, and nothing that arrived later. This page shows, for any day of the test, what the 10:00 gate could see, the forecast made from it, and how that forecast scored.</p>
+  <div class="chips" id="chips"></div>
+</div></header>
+<nav class="steps"><div class="wrap">
+  <a href="#pick">1 Pick a day</a><a href="#gate">2 What the gate saw</a><a href="#forecast">3 The forecast</a><a href="#result">4 The result</a><a href="#failure">5 When things go wrong</a><a href="#built">6 How it is built</a>
+  <span class="now" id="now"></span>
+</div></nav>
+<main class="wrap">
+
+<section id="pick">
+  <p class="kicker">Step 1</p>
+  <h2>Pick a delivery day</h2>
+  <p class="say">Each bar is one delivery day of the test: the model's error over the daylight hours, as a share of installed capacity. Click a bar, or use the arrow keys.</p>
+  <div class="controls"><button id="prev">&larr; Previous day</button><select id="daysel" aria-label="Delivery day"></select><button id="next">Next day &rarr;</button></div>
+  <div class="card"><svg id="strip" viewBox="0 0 1100 150" role="img" aria-label="Model error per delivery day"></svg>
+    <div class="legend"><span class="key"><i class="box" style="background:var(--model)"></i>model error that day</span><span class="key"><i class="box" style="background:var(--ink)"></i>selected day</span><span class="key"><i class="dot" style="background:var(--target)"></i>some slots served by the fallback (forecast inputs incomplete at the gate)</span></div>
+  </div>
+</section>
+
+<section id="gate">
+  <p class="kicker">Step 2</p>
+  <h2>What the 10:00 gate could see</h2>
+  <p class="say">Day-ahead bids close at 10:00 Japan time on the day before delivery. Every row in the archive carries the time it became known. Each forecast run is drawn at the time it became usable, each actual at its delivery slot. The filled marks are what the as-of functions returned for this gate.</p>
+  <div class="card"><svg id="timeline" viewBox="0 0 1100 330" role="img" aria-label="What was known at the gate"></svg>
+    <div class="legend">
+      <span class="key"><i class="dot" style="background:var(--known)"></i>forecast run the gate used</span>
+      <span class="key"><i class="dot" style="background:#fff;border:2px solid var(--rest)"></i>run this gate did not use</span>
+      <span class="key"><i class="box" style="background:var(--known)"></i>actual published by the gate</span>
+      <span class="key"><i class="box" style="background:#eaa9a6"></i>actual published later</span>
+      <span class="key"><i class="box" style="background:#fff;border:2px solid var(--target)"></i>slot to forecast</span>
+    </div>
+    <div class="tiles" id="gatetiles"></div>
+  </div>
+</section>
+
+<section id="forecast">
+  <p class="kicker">Step 3</p>
+  <h2>The forecast made at that gate</h2>
+  <p class="say">These are the stored predictions of the backtest run, 48 half-hour slots, against what the area then produced. Climatology and persistence are the two baselines the model has to beat.</p>
+  <div class="card"><div class="legend" id="fclegend"></div>
+    <svg id="chart" viewBox="0 0 1100 340" role="img" aria-label="Forecast and actual output per half-hour slot"></svg>
+    <div class="tiles" id="daytiles"></div>
+    <details><summary>Show the 48 numbers</summary><div id="daytable"></div></details>
+  </div>
+</section>
+
+<section id="result">
+  <p class="kicker">Step 4</p>
+  <h2 id="resulttitle">The result</h2>
+  <p class="say">Mean absolute error per half-hour slot (nMAE), daylight hours, as a share of installed capacity. These numbers are read from the same report files as the README.</p>
+  <div class="grid2">
+    <div class="card"><h3>Model against the two baselines</h3><p class="small" id="headnote"></p><div class="bars" id="headbars"></div></div>
+    <div class="card"><h3>Why the number can be trusted</h3><p class="small">Each line says how it is checked.</p><div id="trust"></div></div>
+  </div>
+  <div class="grid3" id="checks" style="margin-top:14px"></div>
+</section>
+
+<section id="failure">
+  <p class="kicker">Step 5</p>
+  <h2>When inputs are late or a task fails</h2>
+  <p class="say">A forecast that arrives after 10:00 is worth nothing, so the daily run is built to write one on a bad day too. Pick a case to see which path the Airflow DAG takes.</p>
+  <div class="card">
+    <div class="controls" id="cases"></div>
+    <svg id="dag" viewBox="0 0 1100 256" role="img" aria-label="Daily run and its fallback paths"></svg>
+    <div class="outcome" id="outcome"></div>
+    <p class="small" style="margin-top:10px">The run starts at 09:20 and caps each task at 10 minutes. It does not check the clock against the gate itself: in production that alert belongs to the scheduler.</p>
+    <p class="small" style="margin-top:10px" id="realfallback"></p>
+  </div>
+</section>
+
+<section id="built">
+  <p class="kicker">Step 6</p>
+  <h2>How it is built</h2>
+  <p class="say">Five stages. What a gate may see is answered by two SQL functions, and training, backtest and the live forecast all read through them.</p>
+  <div class="flow" id="flow"></div>
+</section>
+
+<footer id="foot"></footer>
+</main>
+<div id="tip"></div>
+
+<script id="pvpit-data" type="application/json">__PVPIT_DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("pvpit-data").textContent);
+const NS = "http://www.w3.org/2000/svg";
+const J = 9 * 3600e3, HOUR = 3600e3;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const SERIES = [
+  { key: "actual_mw", name: "Actual output", color: "var(--actual)", width: 2.6 },
+  { key: "lightgbm_mw", name: "Model", color: "var(--model)", width: 2.6 },
+  { key: "climatology_mw", name: "Climatology", color: "var(--clim)", width: 2 },
+  { key: "persistence_mw", name: "Persistence", color: "var(--pers)", width: 2 },
+];
+const LADDER_NAMES = {
+  lightgbm: "Published model, all 24 features", lightgbm_l1: "Challenger, trained on absolute error",
+  lightgbm_no_lags: "Without the lag features", lightgbm_irradiance: "Irradiance features only",
+  lightgbm_ghi_mean: "Trees on mean irradiance alone", linear_ghi_mean: "Straight line on mean irradiance",
+  climatology: "Climatology", persistence: "Persistence",
+};
+const state = { day: 0, scenario: "normal" };
+
+const pad = (n) => String(n).padStart(2, "0");
+const ms = (iso) => Date.parse(iso);
+const jst = (t) => new Date(t + J);
+const hm = (t) => { const d = jst(t); return pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()); };
+const dm = (t) => { const d = jst(t); return d.getUTCDate() + " " + MONTHS[d.getUTCMonth()]; };
+const dhm = (t) => dm(t) + " " + hm(t);
+const dayStart = (text) => { const p = text.split("-").map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) - J; };
+const dayLabel = (text) => { const d = jst(dayStart(text)); return WEEKDAYS[d.getUTCDay()] + " " + d.getUTCDate() + " " + MONTHS[d.getUTCMonth()] + " " + d.getUTCFullYear(); };
+const pct = (x, digits) => x == null ? "n/a" : (x * 100).toFixed(digits == null ? 1 : digits) + "%";
+const mw = (x) => x == null ? "n/a" : Math.round(x).toLocaleString("en-US") + " MW";
+const count = (x) => Number(x).toLocaleString("en-US");
+const slotTime = (slot) => pad(Math.floor(slot / 2)) + ":" + (slot % 2 ? "30" : "00");
+
+function el(tag, attrs, parent, text) {
+  const node = document.createElement(tag);
+  for (const name in (attrs || {})) node.setAttribute(name, attrs[name]);
+  if (text != null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+function sv(tag, attrs, parent, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const name in (attrs || {})) node.setAttribute(name, attrs[name]);
+  if (text != null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+const $ = (id) => document.getElementById(id);
+
+const tip = $("tip");
+function showTip(event, head, rows) {
+  clear(tip);
+  el("div", { class: "head" }, tip, head);
+  for (const row of rows) {
+    const line = el("div", { class: "row" }, tip);
+    const label = el("span", {}, line);
+    if (row.color) el("i", { style: "background:" + row.color }, label);
+    label.appendChild(document.createTextNode(row.label));
+    el("b", {}, line, row.value);
+  }
+  tip.style.display = "block";
+  const box = tip.getBoundingClientRect();
+  let x = event.clientX + 14, y = event.clientY + 14;
+  if (x + box.width > window.innerWidth - 8) x = event.clientX - box.width - 14;
+  if (y + box.height > window.innerHeight - 8) y = event.clientY - box.height - 14;
+  tip.style.left = Math.max(8, x) + "px";
+  tip.style.top = Math.max(8, y) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+function hover(node, head, rows) {
+  node.addEventListener("pointermove", (event) => showTip(event, head, typeof rows === "function" ? rows() : rows));
+  node.addEventListener("pointerleave", hideTip);
+}
+function tile(parent, label, value, note) {
+  const box = el("div", { class: "tile" }, parent);
+  el("div", { class: "label" }, box, label);
+  el("div", { class: "value" }, box, value);
+  if (note) el("div", { class: "note" }, box, note);
+  return box;
+}
+const usesFallback = (day) => Object.keys(day.served_by).some((rung) => rung !== "model");
+const headline = (name) => (D.headline.find((row) => row.model === name) || {}).nMAE_potential;
+
+function renderChips() {
+  const m = D.meta, box = $("chips");
+  const add = (label, value) => { const c = el("span", { class: "chip" }, box, label + " "); el("b", {}, c, value); };
+  add("Personal project,", "public data only");
+  add("Test window", dayLabel(m.test_first).slice(4) + " to " + dayLabel(m.test_last).slice(4));
+  add("Area", "Tohoku, " + count(m.capacity_mw) + " MW installed");
+  add("Backtest run", m.run_id);
+  add("Slices fingerprint", m.slice_fingerprint);
+}
+
+function renderStrip() {
+  const svg = clear($("strip")), W = 1100, top = 22, base = 118, left = 44, right = 1090;
+  const days = D.days, n = days.length, step = (right - left) / n, width = Math.max(3, step - 2);
+  const peak = Math.max.apply(null, days.map((d) => d.nmae.lightgbm || 0)) * 1.08 || 1;
+  const y = (v) => base - (v / peak) * (base - top);
+  for (const share of [0, peak / 2 / 1.08, peak / 1.08]) {
+    sv("line", { x1: left, x2: right, y1: y(share), y2: y(share), stroke: "var(--line)" }, svg);
+    sv("text", { x: left - 6, y: y(share) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)" }, svg, pct(share, 0));
+  }
+  const mean = headline("lightgbm");
+  if (mean != null) {
+    sv("line", { x1: left, x2: right, y1: y(mean), y2: y(mean), stroke: "var(--ink)", "stroke-width": 1 }, svg);
+    sv("text", { x: right, y: 12, "text-anchor": "end", "font-size": 12, fill: "var(--ink)", "font-weight": 600 }, svg, "line: mean of all " + n + " days, " + pct(mean));
+  }
+  days.forEach((day, i) => {
+    const value = day.nmae.lightgbm || 0, x = left + i * step + 1, selected = i === state.day;
+    const height = Math.max(2, base - y(value));
+    sv("path", { d: roundedTop(x, base - height, width, height, Math.min(3, width / 2)), fill: selected ? "var(--ink)" : "var(--model)" }, svg);
+    if (usesFallback(day)) sv("circle", { cx: x + width / 2, cy: base - height - 7, r: 4, fill: "var(--target)" }, svg);
+    const start = jst(dayStart(day.delivery_date));
+    if (start.getUTCDay() === 1) {
+      sv("text", { x: x + width / 2, y: base + 15, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, svg, start.getUTCDate() + " " + MONTHS[start.getUTCMonth()]);
+    }
+    const hit = sv("rect", { x: left + i * step, y: top - 10, width: step, height: base - top + 12, fill: "transparent", style: "cursor:pointer" }, svg);
+    hit.addEventListener("click", () => select(i));
+    hover(hit, dayLabel(day.delivery_date), [
+      { label: "Model", value: pct(day.nmae.lightgbm), color: "var(--model)" },
+      { label: "Climatology", value: pct(day.nmae.climatology), color: "var(--clim)" },
+      { label: "Persistence", value: pct(day.nmae.persistence), color: "var(--pers)" },
+      { label: "Served by", value: Object.keys(day.served_by).map((rung) => rung + " " + day.served_by[rung]).join(", ") },
+    ]);
+  });
+}
+function roundedTop(x, y, w, h, r) {
+  r = Math.min(r, h);
+  return "M" + x + "," + (y + h) + "V" + (y + r) + "Q" + x + "," + y + " " + (x + r) + "," + y + "H" + (x + w - r) + "Q" + (x + w) + "," + y + " " + (x + w) + "," + (y + r) + "V" + (y + h) + "Z";
+}
+
+function renderTimeline() {
+  const day = D.days[state.day], view = day.gate, svg = clear($("timeline"));
+  const left = 150, right = 1090, top = 34, bottom = 286;
+  const start = dayStart(day.delivery_date), t0 = ms(view.window_start), t1 = start + 24 * HOUR, gate = ms(view.gate);
+  const xs = (t) => left + (Math.min(Math.max(t, t0), t1) - t0) / (t1 - t0) * (right - left);
+  // Three regions of the picture. Only geometry: the marks inside take their fill from the data.
+  const zone = (from, to, fill, ink, label) => {
+    sv("rect", { x: xs(from), y: top, width: xs(to) - xs(from), height: bottom - top, fill: fill }, svg);
+    sv("text", { x: (xs(from) + xs(to)) / 2, y: top - 10, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: ink }, svg, label);
+  };
+  zone(t0, gate, "var(--known-bg)", "var(--known)", "Before the gate");
+  zone(gate, start, "var(--later-bg)", "var(--later)", "After the gate: never seen");
+  zone(start, t1, "var(--target-bg)", "var(--target)", "Delivery day: 48 slots to forecast");
+  for (let t = t0; t <= t1; t += 6 * HOUR) {
+    const midnight = jst(t).getUTCHours() === 0;
+    sv("line", { x1: xs(t), x2: xs(t), y1: top, y2: bottom + (midnight ? 22 : 5), stroke: midnight ? "#b9c2cd" : "#d6dce4", "stroke-width": 1 }, svg);
+    sv("text", { x: xs(t), y: bottom + 18, "text-anchor": midnight ? "start" : "middle", dx: midnight ? 4 : 0, "font-size": 11, fill: "var(--muted)" }, svg, midnight ? "" : hm(t));
+    if (midnight && t < t1) sv("text", { x: xs(t) + 4, y: bottom + 34, "font-size": 12, "font-weight": 600, fill: "var(--text)" }, svg, dm(t));
+  }
+  const laneLabel = (y, first, second) => {
+    sv("text", { x: 8, y: y, "font-size": 13, "font-weight": 700, fill: "var(--ink)" }, svg, first);
+    sv("text", { x: 8, y: y + 16, "font-size": 12, fill: "var(--muted)" }, svg, second);
+  };
+  laneLabel(74, "Weather forecast", "runs, at the time each");
+  sv("text", { x: 8, y: 106, "font-size": 12, fill: "var(--muted)" }, svg, "became usable");
+  laneLabel(206, "Area solar output", "actuals, then the");
+  sv("text", { x: 8, y: 238, "font-size": 12, fill: "var(--muted)" }, svg, "slots to forecast");
+
+  // Lane 1: one marker per forecast run, at the time it first became usable; a thin lead-in from its issue time.
+  // Which runs are filled is the as-of function's answer (used_slots), never a comparison made here.
+  view.runs.forEach((run, i) => {
+    const issued = ms(run.issue_time), usable = ms(run.available_at);
+    const y = 62 + (i % 4) * 22, used = run.used_slots > 0;
+    sv("line", { x1: xs(issued), x2: xs(usable), y1: y, y2: y, stroke: used ? "var(--known)" : "var(--rest)", "stroke-width": 2 }, svg);
+    sv("circle", { cx: xs(issued), cy: y, r: 2.5, fill: used ? "var(--known)" : "var(--rest)" }, svg);
+    sv("circle", { cx: xs(usable), cy: y, r: 7, fill: used ? "var(--known)" : "#fff", stroke: used ? "#fff" : "var(--rest)", "stroke-width": 2 }, svg);
+    if (used) sv("text", { x: xs(usable) - 12, y: y - 9, "text-anchor": "end", "font-size": 12, "font-weight": 600, fill: "var(--known)", stroke: "var(--known-bg)", "stroke-width": 4, "paint-order": "stroke" }, svg, "issued " + hm(issued) + ", used for " + run.used_slots + " slots");
+    const hit = sv("circle", { cx: xs(usable), cy: y, r: 14, fill: "transparent" }, svg);
+    hover(hit, "Forecast run issued " + dhm(issued), [
+      { label: "Usable in the archive from", value: dhm(usable) },
+      { label: "That time is", value: run.basis },
+      { label: "Slots of this day that used it", value: String(run.used_slots) },
+    ].concat(run.last_available_at !== run.available_at ? [{ label: "Fetched again, stamped", value: dhm(ms(run.last_available_at)) }] : []));
+  });
+
+  // Lane 2: published actuals for the two days before delivery, then the slots to forecast.
+  const laneBase = 268, laneHeight = 74, slotWidth = (xs(start) - xs(start - 0.5 * HOUR));
+  const peak = Math.max(1, Math.max.apply(null, view.actuals.map((a) => a.final_mw || 0).concat(day.slots.map((s) => s.lightgbm_mw || 0))));
+  view.actuals.forEach((a) => {
+    const t = ms(a.slot_start), value = a.final_mw || 0, height = Math.max(2, value / peak * laneHeight);
+    const bar = sv("rect", { x: xs(t) + 0.5, y: laneBase - height, width: Math.max(1, slotWidth - 1), height: height, fill: a.at_gate ? "var(--known)" : "#eaa9a6" }, svg);
+    hover(bar, "Slot " + dhm(t), [
+      { label: a.at_gate ? "Version the gate had, published" : "Not published by the gate. Latest version", value: dhm(ms(a.known_at)) },
+      { label: "Value the gate had", value: a.at_gate ? mw(a.gate_mw) : "none" },
+      { label: "Value today", value: mw(a.final_mw) },
+    ]);
+  });
+  day.slots.forEach((s) => {
+    const t = start + s.slot * 0.5 * HOUR, value = s.lightgbm_mw || 0, height = Math.max(2, value / peak * laneHeight);
+    sv("rect", { x: xs(t) + 1, y: laneBase - height, width: Math.max(1, slotWidth - 2), height: height, fill: "#fff", stroke: "var(--target)", "stroke-width": 1.2 }, svg);
+  });
+  sv("line", { x1: left, x2: right, y1: laneBase, y2: laneBase, stroke: "#b9c2cd" }, svg);
+
+  sv("line", { x1: xs(gate), x2: xs(gate), y1: top - 4, y2: bottom + 4, stroke: "var(--ink)", "stroke-width": 2.5 }, svg);
+  const pill = "Gate " + hm(gate) + ", " + dm(gate) + ": bids close";
+  const pillWidth = pill.length * 7.4 + 22;
+  sv("rect", { x: xs(gate) - pillWidth / 2, y: 148, width: pillWidth, height: 26, rx: 13, fill: "var(--ink)" }, svg);
+  sv("text", { x: xs(gate), y: 166, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: "#fff" }, svg, pill);
+
+  const tiles = clear($("gatetiles"));
+  const used = view.runs.filter((run) => run.used_slots > 0);
+  tile(tiles, "Forecast runs the gate used, by issue time", used.length ? used.map((run) => dhm(ms(run.issue_time))).join(" and ") : "none usable",
+    used.length ? used.map((run) => run.used_slots + " slots, usable from " + dhm(ms(run.available_at))).join("; ") : "The fallback chain serves this day.");
+  const known = view.actuals.filter((a) => a.at_gate), revised = known.filter((a) => a.gate_mw !== a.final_mw).length;
+  tile(tiles, "Actuals published by the gate", known.length ? "up to the " + hm(ms(known[known.length - 1].slot_start)) + " slot on " + dm(ms(known[known.length - 1].slot_start)) : "none in this window",
+    (view.persistence_age_hours.length ? "Persistence reads the same slot " + view.persistence_age_hours.join(" h or ") + " h earlier." : "No earlier value of these slots was published by the gate.") + (revised ? " " + revised + " of these slots were revised after the gate." : ""));
+  const audit = D.meta.asof_audit;
+  tile(tiles, "Newest input behind this forecast", view.newest_input ? dhm(ms(view.newest_input)) : "none",
+    audit ? "Whole backtest: " + count(audit.newer_than_decision) + " of " + count(audit.slot_rows) + " feature rows carry anything newer than their gate." : "");
+}
+
+function renderChart() {
+  const day = D.days[state.day], svg = clear($("chart"));
+  const left = 64, right = 1084, top = 28, bottom = 296, slots = day.slots;
+  let peak = 1;
+  for (const s of slots) for (const series of SERIES) if (s[series.key] != null) peak = Math.max(peak, s[series.key]);
+  const unit = Math.pow(10, Math.floor(Math.log10(peak))), nice = Math.ceil(peak / (unit / 2)) * (unit / 2);
+  const x = (slot) => left + (slot + 0.5) / 48 * (right - left), y = (v) => bottom - v / nice * (bottom - top);
+  for (let i = 0; i <= 4; i++) {
+    const v = nice * i / 4;
+    sv("line", { x1: left, x2: right, y1: y(v), y2: y(v), stroke: "var(--line)" }, svg);
+    sv("text", { x: left - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 12, fill: "var(--muted)" }, svg, Math.round(v).toLocaleString("en-US"));
+  }
+  sv("text", { x: left - 8, y: top - 14, "text-anchor": "end", "font-size": 11, fill: "var(--muted)" }, svg, "MW");
+  for (let hour = 0; hour <= 24; hour += 3) {
+    const px = left + hour / 24 * (right - left);
+    sv("text", { x: px, y: bottom + 18, "text-anchor": "middle", "font-size": 12, fill: "var(--muted)" }, svg, pad(hour) + ":00");
+  }
+  SERIES.slice().reverse().forEach((series) => {
+    let path = "", pen = false;
+    for (const s of slots) {
+      const v = s[series.key];
+      if (v == null) { pen = false; continue; }
+      path += (pen ? "L" : "M") + x(s.slot).toFixed(1) + "," + y(v).toFixed(1);
+      pen = true;
+    }
+    sv("path", { d: path, fill: "none", stroke: series.color, "stroke-width": series.width, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+  });
+  const cross = sv("line", { y1: top, y2: bottom, stroke: "var(--muted)", "stroke-width": 1, visibility: "hidden" }, svg);
+  const dots = SERIES.map((series) => sv("circle", { r: 4.5, fill: series.color, stroke: "#fff", "stroke-width": 2, visibility: "hidden" }, svg));
+  const hit = sv("rect", { x: left, y: top, width: right - left, height: bottom - top, fill: "transparent" }, svg);
+  hit.addEventListener("pointermove", (event) => {
+    const box = svg.getBoundingClientRect(), px = (event.clientX - box.left) / box.width * 1100;
+    const slot = Math.min(47, Math.max(0, Math.floor((px - left) / (right - left) * 48))), s = slots[slot];
+    cross.setAttribute("x1", x(slot)); cross.setAttribute("x2", x(slot)); cross.setAttribute("visibility", "visible");
+    SERIES.forEach((series, i) => {
+      const v = s[series.key];
+      dots[i].setAttribute("visibility", v == null ? "hidden" : "visible");
+      if (v != null) { dots[i].setAttribute("cx", x(slot)); dots[i].setAttribute("cy", y(v)); }
+    });
+    const rows = SERIES.map((series) => ({ label: series.name, value: mw(s[series.key]), color: series.color }));
+    rows.push({ label: "Forecast irradiance seen", value: s.ghi_mean == null ? "n/a" : Math.round(s.ghi_mean) + " W/m²" });
+    rows.push({ label: "Served by", value: s.served_by || "n/a" });
+    if (s.curtailed) rows.push({ label: "Curtailed slot", value: "metered " + mw(s.metered_mw) });
+    showTip(event, "Slot " + slotTime(slot) + " to " + slotTime(slot + 1), rows);
+  });
+  hit.addEventListener("pointerleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); dots.forEach((dot) => dot.setAttribute("visibility", "hidden")); });
+
+  const legend = clear($("fclegend"));
+  for (const series of SERIES) { const key = el("span", { class: "key" }, legend); el("i", { style: "background:" + series.color }, key); key.appendChild(document.createTextNode(series.name + (series.key === "actual_mw" ? " (metered plus curtailed)" : ""))); }
+
+  const tiles = clear($("daytiles"));
+  tile(tiles, "Model error this day", pct(day.nmae.lightgbm), "Climatology " + pct(day.nmae.climatology) + ", persistence " + pct(day.nmae.persistence) + " (daylight hours).");
+  const rungs = Object.keys(day.served_by);
+  tile(tiles, "Served by", rungs.map((rung) => rung + ": " + day.served_by[rung] + " slots").join(", "),
+    usesFallback(day) ? "Forecast inputs were not complete at the gate, so the fallback chain wrote these slots." : "Every slot had a complete forecast run at the gate.");
+  const curtailed = slots.filter((s) => s.curtailed).length;
+  tile(tiles, "Curtailed slots", String(curtailed), curtailed ? "Scored against potential output (metered plus curtailed), so curtailment is not counted as model error." : "No curtailment was reported for this day.");
+
+  const holder = clear($("daytable")), table = el("table", {}, holder), head = el("tr", {}, el("thead", {}, table));
+  for (const name of ["Slot", "Actual MW", "Model MW", "Climatology MW", "Persistence MW", "Irradiance W/m²", "Served by"]) el("th", {}, head, name);
+  const body = el("tbody", {}, table);
+  const cell = (v) => v == null ? "" : Math.round(v).toLocaleString("en-US");
+  for (const s of slots) {
+    const row = el("tr", {}, body);
+    for (const text of [slotTime(s.slot), cell(s.actual_mw), cell(s.lightgbm_mw), cell(s.climatology_mw), cell(s.persistence_mw), cell(s.ghi_mean), s.served_by || ""]) el("td", {}, row, text);
+  }
+}
+
+function barRows(holder, rows, mainName, digits) {
+  const peak = Math.max.apply(null, rows.map((row) => row.value));
+  for (const row of rows) {
+    const main = row.key === mainName;
+    el("div", { class: "name" + (main ? " main" : "") }, holder, row.name);
+    const track = el("div", { class: "track" }, holder);
+    const fill = el("div", { class: "fill" + (main ? " main" : ""), style: "width:" + (row.value / peak * 100).toFixed(1) + "%" }, track);
+    if (row.note) hover(fill, row.name, [{ label: row.note, value: pct(row.value, digits) }]);
+    el("div", { class: "num" }, holder, pct(row.value, digits));
+  }
+}
+
+function renderResult() {
+  const m = D.meta;
+  $("resulttitle").textContent = "The result over " + m.test_days + " real test days";
+  $("headnote").textContent = "Walk-forward" + (m.fold_days ? ", retrained every " + m.fold_days + " days" : "") + (m.folds ? ", " + m.folds + " folds" : "") + ". Lower is better.";
+  barRows($("headbars"), [
+    { key: "lightgbm", name: "This model", value: headline("lightgbm") },
+    { key: "climatology", name: "Climatology", value: headline("climatology") },
+    { key: "persistence", name: "Persistence", value: headline("persistence") },
+  ], "lightgbm", 1);
+  const trust = $("trust"), audit = m.asof_audit;
+  const point = (strong, rest) => { const p = el("p", { style: "margin:0 0 8px" }, trust); el("b", { style: "color:var(--ink)" }, p, strong + " "); p.appendChild(document.createTextNode(rest)); };
+  point("09:59 in, 10:01 out.", "A test plants rows on both sides of the gate and only the earlier one is used. Runs on every push.");
+  if (audit) point(count(audit.newer_than_decision) + " of " + count(audit.slot_rows), "feature rows carry anything newer than their decision time. Counted in every backtest run.");
+  point("Same answer on two engines.", "The same runs on BigQuery scored the same slices and agree with DuckDB on every per-slot metric to within rounding. Run by hand, not in CI.");
+  point("Same slices.", "Fingerprint " + m.slice_fingerprint + " identifies every slot, gate and forecast run that was scored.");
+
+  const checks = clear($("checks")), s = D.sensitivity;
+  if (!s) return;
+  const a = el("div", { class: "card" }, checks);
+  el("h3", {}, a, "How much of the skill is irradiance alone?");
+  const line = s.ladder.find((row) => row.model === "linear_ghi_mean"), easiest = Math.min(headline("climatology"), headline("persistence"));
+  el("p", { class: "small" }, a, "The same backtest with fewer inputs." + (line && line.nMAE_potential < easiest ? " A straight line on forecast irradiance already beats both baselines." : ""));
+  const ladder = s.ladder.slice().sort((p, q) => p.nMAE_potential - q.nMAE_potential);
+  barRows(el("div", { class: "bars stack" }, a), ladder.map((row) => ({ key: row.model, name: LADDER_NAMES[row.model] || row.model, value: row.nMAE_potential, note: row.sees || "nMAE" })), "lightgbm", 2);
+
+  const b = el("div", { class: "card" }, checks);
+  el("h3", {}, b, "Is a small win more than noise?");
+  el("p", { class: "small" }, b, "Difference in error, first minus second, in points of capacity. The line is the 95% interval from resampling whole days. Left of zero means the first is better.");
+  const comps = s.paired_day_bootstrap.comparisons;
+  const points = (v) => (v >= 0 ? "+" : "\u2212") + Math.abs(v * 100).toFixed(2);
+  const reach = (c) => Math.max(Math.abs(c.ci95_low), Math.abs(c.ci95_high));
+  const groups = [["Differences under 1 point", comps.filter((c) => reach(c) < 0.01)], ["Differences over 1 point", comps.filter((c) => reach(c) >= 0.01)]];
+  for (const group of groups) {
+    const list = group[1];
+    if (!list.length) continue;
+    el("div", { style: "font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:6px" }, b, group[0]);
+    const svg = sv("svg", { viewBox: "0 0 340 " + (list.length * 46 + 24) }, b);
+    const lo = Math.min(0, Math.min.apply(null, list.map((c) => c.ci95_low))), hi = Math.max(0, Math.max.apply(null, list.map((c) => c.ci95_high)));
+    const span = (hi - lo) || 1, from = lo - span * 0.08, to = hi + span * 0.12;
+    const fx = (v) => 10 + (v - from) / (to - from) * 205, baseY = list.length * 46 + 4;
+    sv("text", { x: fx(0), y: baseY + 14, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, svg, "0");
+    for (const end of [lo, hi]) if (end !== 0) sv("text", { x: fx(end), y: baseY + 14, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, svg, points(end));
+    list.forEach((c, i) => {
+      const y = 32 + i * 46, clearOfZero = c.ci95_high < 0 || c.ci95_low > 0;
+      const short = (name) => (LADDER_NAMES[name] || name).split(",")[0];
+      sv("text", { x: 2, y: y - 15, "font-size": 12, fill: "var(--text)", "font-weight": 600 }, svg, short(c.first) + " vs " + short(c.second).toLowerCase());
+      sv("line", { x1: fx(0), x2: fx(0), y1: y - 9, y2: y + 9, stroke: "var(--ink)", "stroke-width": 1 }, svg);
+      sv("line", { x1: fx(c.ci95_low), x2: fx(c.ci95_high), y1: y, y2: y, stroke: clearOfZero ? "var(--model)" : "var(--rest)", "stroke-width": 3, "stroke-linecap": "round" }, svg);
+      sv("circle", { cx: fx(c.mean_difference), cy: y, r: 5, fill: clearOfZero ? "var(--model)" : "var(--rest)", stroke: "#fff", "stroke-width": 2 }, svg);
+      sv("text", { x: 338, y: y + 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)" }, svg, points(c.mean_difference) + " [" + points(c.ci95_low) + ", " + points(c.ci95_high) + "]");
+      const hit = sv("rect", { x: 0, y: y - 26, width: 340, height: 40, fill: "transparent" }, svg);
+      hover(hit, c.first + " minus " + c.second, [
+        { label: "Mean difference", value: points(c.mean_difference) + " points" },
+        { label: "95% interval", value: points(c.ci95_low) + " to " + points(c.ci95_high) },
+        { label: "Days the first was better", value: c.days_first_better + " of " + c.days },
+      ]);
+    });
+  }
+  el("p", { class: "small", style: "margin-top:6px" }, b, "Blue: the interval is clear of zero. Grey: it includes zero, so the difference is not established. Each group has its own scale.");
+
+  const c = el("div", { class: "card" }, checks), scenarios = s.latency_what_if.scenarios, diff = s.latency_what_if.what_if_minus_published;
+  el("h3", {}, c, "What does the safety margin cost?");
+  el("p", { class: "small" }, c, "A forecast run counts as usable " + (D.meta.measured_latency_minutes + D.meta.latency_margin_minutes) / 60 + " h after its issue time: " + D.meta.measured_latency_minutes / 60 + " h measured once, plus a 1 h margin. The what-if drops the margin, on a scratch copy.");
+  const rows = el("div", { class: "bars stack" }, c);
+  barRows(rows, scenarios.map((sc, i) => ({ key: i === 0 ? "lightgbm" : "what-if", name: (i === 0 ? "As published, " : "Without the margin, ") + sc.lag_minutes / 60 + " h", value: sc.nMAE_potential.lightgbm, note: "median lead " + sc.median_nwp_lead_hours_sun_up + " h" })), "lightgbm", 2);
+  if (diff) el("p", { class: "small", style: "margin-top:10px" }, c, "Difference " + points(diff.mean_difference) + " points, 95% interval " + points(diff.ci95_low) + " to " + points(diff.ci95_high) + (diff.ci95_low <= 0 && diff.ci95_high >= 0 ? ". The interval includes zero, so fresher forecasts made no measurable difference here." : ". The interval is clear of zero.") + " Erring late only costs freshness; erring early would be leakage.");
+}
+
+const NODE_W = 104, NODE_H = 36;
+const NODES = {
+  ingest: [8, 96, "ingest"], validate: [122, 96, "validate"], transform: [236, 96, "transform"], check: [350, 96, "completeness"],
+  gate: [464, 96, "gate check"], train: [590, 34, "train"], forecast: [710, 34, "forecast"], backtest: [710, 104, "backtest"],
+  fallback: [590, 186, "fallback"], rescue: [840, 186, "rescue"], report: [978, 96, "report"],
+};
+// The task graph of dags/pv_pit_backtest_dag.py.
+const EDGES = ["ingest:validate", "validate:transform", "transform:check", "check:gate", "gate:train", "gate:fallback", "train:forecast",
+  "train:backtest", "forecast:report", "backtest:report", "fallback:report", "forecast:rescue", "fallback:rescue", "rescue:report"];
+const START = ["ingest:validate", "validate:transform", "transform:check", "check:gate"];
+const CASES = {
+  normal: { label: "A normal day", run: ["ingest", "validate", "transform", "check", "gate", "train", "forecast", "backtest", "report"], failed: [], skipped: [],
+    edges: START.concat(["gate:train", "train:forecast", "train:backtest", "forecast:report", "backtest:report"]),
+    text: ["48 slots served by the model.", "The backtest runs beside the forecast as a diagnostic, never in front of it."] },
+  late: { label: "Forecast inputs are late", run: ["ingest", "validate", "transform", "check", "gate", "fallback", "report"], failed: [], skipped: [],
+    edges: START.concat(["gate:fallback", "fallback:report"]),
+    text: ["48 slots served by persistence, and the run ends green.", "Late inputs are normal. The gate check sees that the forecast inputs are not complete, skips the model and takes the fallback branch."] },
+  failed: { label: "A task fails", run: ["ingest", "validate", "transform", "check", "gate", "rescue", "report"], failed: ["train"], skipped: ["forecast", "backtest"],
+    edges: START.concat(["gate:train", "forecast:rescue", "rescue:report"]),
+    text: ["48 slots served by persistence, and the run is marked failed.", "Training fails, so the model forecast never runs. The rescue task starts only when a forecast task failed or could not run. The day still has a forecast, and nobody can mistake it for a normal day."] },
+};
+function renderDag() {
+  const svg = clear($("dag")), chosen = CASES[state.scenario], w = NODE_W, h = NODE_H;
+  for (const edge of EDGES) {
+    const ends = edge.split(":"), a = NODES[ends[0]], b = NODES[ends[1]], live = chosen.edges.indexOf(edge) >= 0;
+    const x1 = a[0] + w, y1 = a[1] + h / 2, x2 = b[0], y2 = b[1] + h / 2, mid = (x1 + x2) / 2;
+    sv("path", { d: "M" + x1 + "," + y1 + "C" + mid + "," + y1 + " " + mid + "," + y2 + " " + x2 + "," + y2, fill: "none", stroke: live ? "var(--ink)" : "#d5dbe3", "stroke-width": live ? 2.4 : 1.3 }, svg);
+  }
+  for (const name in NODES) {
+    const node = NODES[name], live = chosen.run.indexOf(name) >= 0, failed = chosen.failed.indexOf(name) >= 0, skipped = chosen.skipped.indexOf(name) >= 0;
+    sv("rect", { x: node[0], y: node[1], width: w, height: h, rx: 9, fill: failed ? "var(--later-bg)" : live ? "var(--ink)" : "#fff", stroke: failed ? "var(--later)" : live ? "var(--ink)" : "#cfd6df", "stroke-width": 1.5 }, svg);
+    sv("text", { x: node[0] + w / 2, y: node[1] + 23, "text-anchor": "middle", "font-size": 13, "font-weight": 600, fill: failed ? "var(--later)" : live ? "#fff" : "var(--muted)" }, svg, node[2] + (failed ? " \u2715" : ""));
+    if (failed || skipped) sv("text", { x: node[0] + w / 2, y: node[1] - 6, "text-anchor": "middle", "font-size": 11, fill: failed ? "var(--later)" : "var(--muted)" }, svg, failed ? "fails" : "does not run");
+  }
+  sv("text", { x: NODES.fallback[0] + w / 2, y: NODES.fallback[1] + h + 15, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, svg, "persistence: inputs late");
+  sv("text", { x: NODES.rescue[0] + w / 2, y: NODES.rescue[1] + h + 15, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, svg, "persistence: a task failed");
+  const buttons = clear($("cases"));
+  for (const key in CASES) {
+    const button = el("button", key === state.scenario ? { class: "on" } : {}, buttons, CASES[key].label);
+    button.addEventListener("click", () => { state.scenario = key; renderDag(); });
+  }
+  const out = clear($("outcome"));
+  el("b", {}, out, chosen.text[0] + " ");
+  out.appendChild(document.createTextNode(chosen.text[1]));
+  const real = clear($("realfallback")), days = D.days.map((d, i) => [d, i]).filter((pair) => usesFallback(pair[0]));
+  real.appendChild(document.createTextNode("The three paths are run on every push by the CI job \u201cairflow DAG in docker compose\u201d, on a synthetic archive. In the real test window, " + days.length + " of " + D.days.length + " delivery days had slots written by the fallback chain, slot by slot (the daily run above switches the whole day)" + (days.length ? ": " : ".")));
+  days.forEach((pair) => { const b = el("button", { style: "margin:2px 4px 2px 0;padding:2px 9px" }, real, dayLabel(pair[0].delivery_date).slice(4, -5)); b.addEventListener("click", () => { select(pair[1]); location.hash = "#gate"; }); });
+}
+
+function renderFlow() {
+  const a = D.archive, flow = $("flow");
+  const steps = [
+    ["Archive", "Append-only. Every row is stamped with the time it became known.", count(a.raw_forecast_rows) + " forecast rows, " + count(a.forecast_runs) + " runs, " + count(a.batches) + " batches", "sql/ingest/  schemas/raw.*.json", false],
+    ["Validate", "Bad rows are quarantined; missing cells stop the run.", count(a.rejected_rows) + " rows quarantined", "sql/validate/  sql/checks/completeness_grid.sql", false],
+    ["As-of join", "Two SQL functions: the only place that answers what a gate may see.", "read by training, backtest and the live forecast", "sql/tvf/asof_features.sql  sql/tvf/labels_asof.sql", true],
+    ["Model", "LightGBM against climatology and persistence.", pct(headline("lightgbm")) + " against " + pct(headline("climatology")) + " and " + pct(headline("persistence")), "src/pvpit/model.py  src/pvpit/backtest.py", false],
+    ["Airflow DAG", "Still writes a forecast when inputs are late or a task fails.", "three paths, tested in CI", "dags/pv_pit_backtest_dag.py", false],
+  ];
+  steps.forEach((step, i) => {
+    if (i) el("div", { class: "arrow" }, flow, "→");
+    const box = el("div", { class: "step" + (step[4] ? " core" : "") }, flow);
+    el("div", { class: "name" }, box, step[0]); el("div", { class: "what" }, box, step[1]);
+    el("div", { class: "count" }, box, step[2]); el("div", { class: "file" }, box, step[3]);
+  });
+  const foot = $("foot"), m = D.meta;
+  foot.appendChild(document.createTextNode("Limits: seven months of history, no winter in training; availability times before " + dm(ms(m.archive_live_since)) + " " + jst(ms(m.archive_live_since)).getUTCFullYear() + " are modelled, not observed. Personal project on public data, not a production system. "));
+  foot.appendChild(document.createTextNode("Page generated " + dhm(ms(m.generated_at)) + " Japan time by "));
+  el("code", {}, foot, "pvpit page");
+  foot.appendChild(document.createTextNode(" from backtest run " + m.run_id + " (" + m.engine + "). All times on this page are Japan time."));
+}
+
+function select(index) {
+  state.day = Math.min(D.days.length - 1, Math.max(0, index));
+  $("daysel").value = String(state.day);
+  $("now").textContent = "Delivery day: " + dayLabel(D.days[state.day].delivery_date);
+  renderStrip(); renderTimeline(); renderChart(); renderDag();
+}
+function start() {
+  renderChips();
+  const picker = $("daysel");
+  D.days.forEach((day, i) => el("option", { value: String(i) }, picker, dayLabel(day.delivery_date) + (usesFallback(day) ? " (fallback)" : "")));
+  picker.addEventListener("change", () => select(Number(picker.value)));
+  $("prev").addEventListener("click", () => select(state.day - 1));
+  $("next").addEventListener("click", () => select(state.day + 1));
+  document.addEventListener("keydown", (event) => {
+    if (event.target && (event.target.tagName === "SELECT" || event.target.tagName === "INPUT")) return;
+    if (event.key === "ArrowLeft") select(state.day - 1);
+    if (event.key === "ArrowRight") select(state.day + 1);
+  });
+  renderResult(); renderFlow();
+  // Open on a clear day with a full forecast: the easiest picture to read first.
+  let best = 0, bestPeak = -1;
+  D.days.forEach((day, i) => { if (usesFallback(day)) return; const top = Math.max.apply(null, day.slots.map((s) => s.actual_mw || 0)); if (top > bestPeak) { bestPeak = top; best = i; } });
+  select(best);
+}
+start();
+</script>
+</body>
+</html>

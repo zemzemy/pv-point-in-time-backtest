@@ -262,6 +262,8 @@ def main(argv: list[str] | None = None) -> int:
         default=int(NWP_MEASURED_LATENCY.total_seconds() // 60),
         help="what-if: minutes after issue time at which a forecast run counts as usable",
     )
+    page_cmd = sub.add_parser("page", help="one self-contained HTML page: what a gate saw, the forecast, the result")
+    page_cmd.add_argument("--out", type=Path, default=None, help="default: pvpit_page.html in the data directory")
     collect_cmd = sub.add_parser("collect", help="one pass of the live archive: fetch what is new, then load it")
     collect_cmd.add_argument("--full", action="store_true", help="also re-read every monthly file and the prices")
     collect_cmd.add_argument("--auto", action="store_true", help="full once per JST day from 09:00, light otherwise")
@@ -292,6 +294,13 @@ def main(argv: list[str] | None = None) -> int:
         from pvpit import explain
 
         print(explain.describe(engine, args.delivery_date, args.clock))
+        return 0
+    if args.command == "page":
+        from pvpit import page
+
+        # Written to the data directory by default: the page embeds source values, which stay out of git.
+        out_path = args.out or data_dir() / "pvpit_page.html"
+        print(json.dumps(page.write(engine, repo_root() / "reports" / engine.name, out_path)))
         return 0
     if args.command == "shadow":
         from pvpit import shadow

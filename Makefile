@@ -1,7 +1,7 @@
 # One command each. `uv` provides Python 3.12 and the locked dependencies.
 # On Windows without make, run the command on the right-hand side directly.
 
-.PHONY: demo demo-bq test test-bq lint fetch collect walk-forward intraday shadow sensitivity results tf-check airflow-demo secrets
+.PHONY: demo demo-bq test test-bq lint fetch collect walk-forward intraday shadow sensitivity page results tf-check airflow-demo secrets
 
 demo:            ## build the warehouse from the landing zone and print the backtest table
 	uv run pvpit demo
@@ -17,6 +17,9 @@ shadow:          ## champion vs challenger on identical slices, logged to MLflow
 
 sensitivity:     ## feature ladder, paired day bootstrap, latency what-if (works on a scratch copy)
 	uv run pvpit sensitivity
+
+page:            ## one self-contained HTML page: what a gate saw, the forecast, the result
+	uv run pvpit page
 
 demo-bq:         ## the same pipeline on BigQuery (needs infra/ applied and PVPIT_BQ_PROJECT)
 	uv run --extra bigquery pvpit --engine bigquery demo

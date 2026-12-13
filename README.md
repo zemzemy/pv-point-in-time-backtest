@@ -59,7 +59,7 @@ make test    # leakage, calendar, replay, validation and completeness tests
 make lint    # ruff, ruff format, mypy --strict
 ```
 
-Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make collect` (one pass of the live archive, meant to be scheduled hourly), `make walk-forward`, `make intraday`, `make shadow`, `make sensitivity`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
+Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make collect` (one pass of the live archive, meant to be scheduled hourly), `make walk-forward`, `make intraday`, `make shadow`, `make sensitivity`, `make page`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
 
 `make demo` runs on DuckDB so it needs no cloud account. The SQL is written once, in BigQuery dialect; DuckDB runs a mechanical translation of the same files. That the two give the same answer is tested, not assumed (see Results).
 
@@ -118,6 +118,8 @@ Training, backtest and the live forecast all call these two functions through [s
 
 `pvpit asof 2026-11-20` prints what the gate saw for one delivery day: the decision time, which forecast run served each slot, and how old the persistence value is.
 
+`pvpit page` ([src/pvpit/page.py](src/pvpit/page.py)) draws the same answer for every day of the test window, in one HTML file that opens offline: a timeline of what was known at the gate, the forecast made from it against what happened, the results, and the paths the DAG takes on a bad day. It asks the two functions above and reads the report files; it holds no time logic of its own and refuses to render if the stored predictions no longer reproduce the report. The file embeds source values, so it is written to the data directory and not committed.
+
 Each output row also carries `feature_asof_max`, the newest timestamp of anything that went into it, so "nothing is newer than the decision" can be counted on every row. Each backtest run does that and stops if the count is not zero. It is an audit, not the guard: the guard is the predicate inside the function.
 
 ### 6. Model and baselines
@@ -166,7 +168,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 ## Leakage tests
 
-`make test` runs 91 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 104 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|
@@ -335,6 +337,7 @@ What review caught, each fixed with a test ([CLAIMS.md](CLAIMS.md) has the full 
 - Before publishing: a late re-download that was back-dated, a label embargo that a fetch-time heuristic broke, two identical backtests that disagreed by up to 66 MW, and a failed task that left the day without a forecast.
 - After publishing: history and live operation stamped availability by different rules, so a live gate could have served a forecast run that no training row used.
 - Also after publishing: three questions the results could not answer (what a straight line on irradiance scores, whether the challenger's lead is more than noise, what the availability margin costs). They became `pvpit sensitivity`, and the answers are in Results.
+- Added the day after, 13 December: `pvpit page`, a picture of the same answers for walking someone through the project.
 
 About the commit history: I worked locally and recorded the first version as eleven commits at once, so they share a timestamp. The first CI runs, including one that failed, are in the private repository I developed in. This public repository is a clean copy made the same day, because the working one held personal notes.
 
@@ -345,7 +348,7 @@ sql/tvf/          the as-of join (the only place time rules live)
 sql/ingest/       availability stamping        sql/validate/   quarantine rules
 sql/checks/       completeness grid, gate      sql/eval/       per-slot and per-day metrics, price weighting
 schemas/          table definitions, shared by Terraform and the local engine
-src/pvpit/        engine (DuckDB / BigQuery), ingest, features, model, backtest, shadow, sensitivity, CLI
+src/pvpit/        engine (DuckDB / BigQuery), ingest, features, model, backtest, shadow, sensitivity, page, CLI
 dags/             the Airflow DAG              docker/         Compose stack and smoke tests
 infra/            Terraform                    tests/          the test suites
 reports/          outputs of the real runs     scripts/        README results renderer
