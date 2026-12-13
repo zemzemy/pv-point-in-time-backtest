@@ -180,12 +180,12 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 | `test_training_set_only_contains_labels_published_by_the_cutoff` | The training set cannot contain a label published after the first gate of the test fold. |
 | `test_features_for_a_past_gate_do_not_change_when_newer_data_arrives` | Replay parity: features for an old gate are identical before and after later data, revisions and re-downloads are loaded. |
 | `test_labels_are_bitemporal` | A revised actual changes the label only for cutoffs after the revision was published. |
-| `test_live_and_backfilled_archives_give_the_same_features` | The same runs and actuals, once collected live as early as they can arrive and once backfilled, give identical features. A live gate cannot serve a forecast run that the training history never used. |
+| `test_live_and_backfilled_archives_give_the_same_features` | The same runs and actuals, once collected live as early as they can arrive and once backfilled, give identical features. The floor stops a live gate from counting a run earlier than the modelled schedule the history used; a late fetch, a missing run or a source outage can still make a live gate differ. |
 | `test_first_copy_fetched_after_the_backfill_is_not_back_dated` | An old slot or run first downloaded days later is known from its download time, not from a modelled earlier time. |
 | `test_two_copies_published_at_the_same_instant_resolve_the_same_way_every_time` | Two files landed in the same second cannot make a replay pick differently. |
 | `test_the_asof_audit_counts_every_row_and_finds_nothing` | The per-run audit of `feature_asof_max` works on both clocks. |
 | `test_1500_utc_is_the_date_rollover`, `test_slots_and_gate_match_zoneinfo` | Slot 0 starts at 15:00 UTC on D-1; month-end, year-end and leap-day dates agree with the timezone database. |
-| `test_the_asof_predicates_exist_in_exactly_one_place` | No second copy of the time logic in SQL or in Python. |
+| `test_the_asof_predicates_exist_in_exactly_one_place` | Pattern check: no second copy of the time comparison, written in one of the usual ways, in other SQL files or in Python. |
 | `test_gate_boundary_holds_on_bigquery`, `test_every_query_returns_the_same_rows_on_both_engines` | The same planted-row test and a full row-by-row comparison on real BigQuery. |
 
 Writing these tests found three real defects in my own first version, all fixed: a late re-download of an old run was back-dated to its issue time; a "fetched within 24 hours means live" rule back-dated late live fetches; and two identical backtests disagreed by up to 66 MW because parallel float sums differ in the last bit.
@@ -294,7 +294,7 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 ## Limitations
 
 - **Short history.** True as-issued forecast runs for this model exist only from 2026-05-12. Training covers late spring to autumn; the test window is 17 October to 11 December. There is no full seasonal cycle and no snow season in training.
-- **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times: `pvpit collect` has run hourly on my PC since 12 December 2026 (new forecast runs and the same-day actuals every hour, everything else once a day), so the first observed rows exist, but far too few to check the model against yet. Until it is checked, the modelled time is also the earliest a live row can count, so history and live gates see forecast runs on the same schedule. The cost is freshness: a run that really arrives before its modelled time waits for it.
+- **Modelled availability for the backfill.** All 835 forecast runs and every actual before 2026-12-12 04:00 UTC have a modelled availability time, not an observed one. The forecast latency model rests on one measurement plus a one-hour margin. Only data collected from now on has observed times: `pvpit collect` has run hourly on my PC since 12 December 2026 (new forecast runs and the same-day actuals every hour, everything else once a day), so the first observed rows exist, but far too few to check the model against yet. Until it is checked, the modelled time is also the earliest a live row can count, so history and live gates see forecast runs on the same schedule. The cost is freshness and some model coverage: a run that really arrives before its modelled time waits for it, and with the one-hour margin the model had 2,616 ready slots of 2,688 in the backtest, against 2,670 without it (table under Three checks on these numbers).
 - **Actuals are preliminary values as of the download.** The operator's earlier revisions cannot be recovered. For the backfilled period the replay reproduces *timing*, not the revision state on the day.
 - **Area total only.** No plant data, so no outage masking. "Potential" output relies on the operator's published curtailment estimate. On 10 and 11 November 2026 the source reported a flat 17 MW through the night; it is kept as published.
 - **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified. Adding a newer figure changes the normalisation and the model's target scaling, so a replay is exact only for a fixed capacity table.
@@ -327,7 +327,7 @@ I built this in one day, 12 December 2026, with AI coding agents (Claude Code), 
 
 What I held fixed:
 
-- One as-of rule, in SQL, used by training, backtest and serving, with a pattern check that fails the build if a second copy of the predicate appears.
+- One as-of rule, in SQL, used by training, backtest and serving, with a pattern check that fails the build if a second copy of the predicate, written in one of the usual ways, appears.
 - An append-only archive that records when each value became known.
 - Public data only.
 - The summary line and the Results block of this README are written from the report files by a script, and CI checks that they match. Numbers elsewhere in the text were copied by hand from the same reports and from queries on the archive.

@@ -9,7 +9,8 @@
 
 There are two different reasons to serve persistence, and they are kept apart. Late inputs
 are normal: the branch takes the fallback and the run is green. A failed task is not normal:
-the rescue task writes a fallback forecast if the warehouse can still be read, and the run ends red.
+the rescue task writes a fallback forecast if the warehouse can still be read and the prediction
+table can still be written, and the run ends red.
 
 The DAG holds no business logic and no timestamps of its own. Every task shells out to the
 `pvpit` CLI, which is installed in its own virtualenv so the pipeline's dependencies (pandas,
@@ -64,7 +65,7 @@ with DAG(
     dag_id="pv_pit_backtest_dag",
     description="Point-in-time PV pipeline: ingest, validate, as-of features, train, backtest, forecast",
     # 09:20 JST leaves 40 minutes before the gate. The timeout below stops one stuck task from
-    # eating them, and a task that fails or times out routes to rescue_persistence. Nothing here
+    # eating them, and a forecast-path task that fails or times out routes to rescue_persistence. Nothing here
     # checks the clock against the gate: that alert belongs to the scheduler in production.
     schedule="20 9 * * *",
     # The first day the forecast archive covers. Airflow creates no tasks for a logical date
@@ -97,7 +98,8 @@ with DAG(
     @task.branch
     def gate_check(logical_date: pendulum.DateTime | None = None) -> str:
         """Lateness is not an error. If the forecast inputs are not complete as of the gate,
-        skip the model and serve persistence, so there is still a bid on time."""
+        skip the model and serve persistence, so the day still has a forecast. (The deadline itself
+        is not enforced here.)"""
         result = run_step("gate", delivery_date_of(logical_date))
         return "train" if result["model_ready"] else "fallback_persistence"
 

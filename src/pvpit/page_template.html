@@ -157,7 +157,7 @@ code { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--panel)
     <div class="controls" id="cases"></div>
     <svg id="dag" viewBox="0 0 1100 256" role="img" aria-label="Daily run and its fallback paths"></svg>
     <div class="outcome" id="outcome"></div>
-    <p class="small" style="margin-top:10px">The run starts at 09:20. A task has a 10-minute timeout per attempt and, for most tasks, one retry, so a slow task can use more than 20 minutes. Nothing checks the clock against the gate: in production that alert belongs to the scheduler. The rescue covers a failure on the forecast path while the warehouse can still be read.</p>
+    <p class="small" style="margin-top:10px">The run starts at 09:20. A task has a 10-minute timeout per attempt and, for most tasks, one retry, so a slow task can use more than 20 minutes. Nothing checks the clock against the gate: in production that alert belongs to the scheduler. The rescue covers a failure on the forecast path while the warehouse can still be read and the prediction table can still be written.</p>
     <p class="small" style="margin-top:10px" id="realfallback"></p>
   </div>
 </section>
