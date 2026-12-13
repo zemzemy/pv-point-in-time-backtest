@@ -19,7 +19,9 @@ def test_gate_is_0100_utc_on_the_previous_day() -> None:
 
 
 def test_forecast_available_at_0959_is_used_and_1001_is_not(engine: Engine) -> None:
-    # The archive is live, so available_at is the observed fetch time.
+    # The archive is live, so a row counts from its fetch time, or from the modelled time if that
+    # is later. The second run is fetched at 10:01 and its modelled time is 10:30; the exact
+    # boundary is pinned by the next test.
     plant_nwp_run(engine, utc(2026, 6, 8, 18), fetched_at=jst(2026, 6, 9, 9, 59), ghi=111.0)
     plant_nwp_run(engine, utc(2026, 6, 8, 21), fetched_at=jst(2026, 6, 9, 10, 1), ghi=999.0)
     settle(engine)

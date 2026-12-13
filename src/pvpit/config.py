@@ -31,7 +31,7 @@ ARCHIVED_RUN_HOURS: tuple[int, ...] = tuple(sorted(RUN_HORIZON_HOURS))
 
 # Measured once on 2026-12-12 from https://api.open-meteo.com/data/jma_msm/static/meta.json:
 # last_run_availability_time - last_run_initialisation_time = 3 h 30 m. One sample is not a
-# distribution, so the model adds a 1 h margin. Erring late only costs freshness; erring early
+# distribution, so the model adds a 1 h margin. Erring late costs freshness and some coverage; erring early
 # is leakage.
 NWP_MEASURED_LATENCY = timedelta(hours=3, minutes=30)
 NWP_LATENCY_MARGIN = timedelta(hours=1)

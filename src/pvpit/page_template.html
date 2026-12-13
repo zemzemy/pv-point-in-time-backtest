@@ -261,7 +261,7 @@ const headline = (name) => (D.headline.find((row) => row.model === name) || {}).
 
 function renderChips() {
   const m = D.meta, box = $("chips"), usableAfter = (m.measured_latency_minutes + m.latency_margin_minutes) / 60;
-  $("gatelimits").textContent = "What this replay can and cannot show: for history loaded in one go, publication times are modelled (a forecast run counts as usable " + usableAfter + " h after its issue time, an actual a fixed delay after its slot ends), and the values are the revisions available at download, not necessarily those of that morning. The cutoff is market close, 10:00, and with the modelled one-hour delay the 08:00 and 08:30 actuals of the gate day count as known at 09:30 and 10:00. A cutoff at 09:20 would leave both out. The daily run in step 5 starts at 09:20, which is a start time and not a data cutoff: it sees what its load task had fetched, so a live run can see up to two morning actuals fewer than this picture.";
+  $("gatelimits").textContent = "What this replay can and cannot show: for history loaded in one go, publication times are modelled (a forecast run counts as usable " + usableAfter + " h after its issue time, an actual a fixed delay after its slot ends), and the values are the revisions available at download, not necessarily those of that morning. The cutoff is market close, 10:00, and with the modelled one-hour delay the 08:00 and 08:30 actuals of the gate day count as known at 09:30 and 10:00. A cutoff at 09:20 would leave both out. The daily run in step 5 starts at 09:20, which is a start time and not a data cutoff: it sees what its load task had fetched. What a live run really has also depends on fetch timing and on the source being up.";
   const add = (label, value) => { const c = el("span", { class: "chip" }, box, label + " "); el("b", {}, c, value); };
   add("Personal project,", "public data only");
   add("Test window", dayLabel(m.test_first).slice(4) + " to " + dayLabel(m.test_last).slice(4));
@@ -485,7 +485,7 @@ function renderResult() {
   const point = (strong, rest) => { const p = el("p", { style: "margin:0 0 8px" }, trust); el("b", { style: "color:var(--ink)" }, p, strong + " "); p.appendChild(document.createTextNode(rest)); };
   point("09:59 in, 10:01 out.", "A test plants rows on both sides of the gate and only the earlier one is used. Runs in CI.");
   if (audit) point(count(audit.newer_than_decision) + " of " + count(audit.slot_rows), "feature rows carry anything newer than their decision time. Counted by the backtest command that wrote this report.");
-  point("Same answer on two engines.", "The same runs on BigQuery scored the same slices and agree with DuckDB on every per-slot metric to within rounding. Run by hand, not in CI.");
+  point("Same metrics on two engines.", "The same runs on BigQuery scored the same slices and agree with DuckDB on every per-slot metric to within rounding. Run by hand, not in CI.");
   point("Same slices.", "Fingerprint " + m.slice_fingerprint + " covers the slots, gates, forecast-run times and training cutoffs that were scored. It is over timestamps, not feature values.");
 
   const checks = clear($("checks")), s = D.sensitivity;
@@ -596,7 +596,7 @@ function renderFlow() {
     ["Validate", "Bad rows are quarantined; missing cells stop the run.", count(a.rejected_rows) + " rows quarantined", "sql/validate/  sql/checks/completeness_grid.sql", false],
     ["As-of join", "Two SQL functions: the only place that answers what a gate may see.", "read by training, backtest and the live forecast", "sql/tvf/asof_features.sql  sql/tvf/labels_asof.sql", true],
     ["Model", "LightGBM against climatology and persistence.", pct(headline("lightgbm")) + " against " + pct(headline("climatology")) + " and " + pct(headline("persistence")), "src/pvpit/model.py  src/pvpit/backtest.py", false],
-    ["Airflow DAG", "Falls back to persistence when inputs are late or a task fails.", "three paths, tested in CI", "dags/pv_pit_backtest_dag.py", false],
+    ["Airflow DAG", "Persistence fallback for late inputs; rescue for forecast-path failures.", "three paths, tested in CI", "dags/pv_pit_backtest_dag.py", false],
   ];
   steps.forEach((step, i) => {
     if (i) el("div", { class: "arrow" }, flow, "→");
@@ -632,8 +632,8 @@ function start() {
     if (event.key === "ArrowRight") select(state.day + 1);
   });
   renderResult(); renderFlow();
-  // Open on the clearest day with a full forecast: the easiest picture to read first. It is chosen by
-  // realised output, so the "Worst day" button sits beside the picker.
+  // Open on the day with the highest observed peak among days the model served in full: the easiest
+  // picture to read first. It is chosen by realised output, not by score, so the "Worst day" button sits beside the picker.
   let best = 0, bestPeak = -1;
   D.days.forEach((day, i) => { if (usesFallback(day)) return; const top = Math.max.apply(null, day.slots.map((s) => s.actual_mw || 0)); if (top > bestPeak) { bestPeak = top; best = i; } });
   select(best);

@@ -20,7 +20,7 @@ Environments:
 | Gate boundary: 09:59 in, 10:01 out | `tests/test_gate_boundary.py` (8 tests); `tests/test_bigquery_parity.py::test_gate_boundary_holds_on_bigquery` | ran | ran, 3 of 3 BigQuery tests passed | DuckDB tests |
 | Calendar edges: 15:00 UTC rollover, month-end, year-end, leap day | `tests/test_calendar_edges.py` (4 tests, parametrised dates) | ran | not separately | ran |
 | Replay parity | `tests/test_replay_parity.py` (6 tests); `tests/test_shadow_and_prices.py` asserts two backtests give identical forecasts | ran | fingerprints and metrics equal to DuckDB | ran |
-| DuckDB and BigQuery give the same rows | `tests/test_bigquery_parity.py::test_every_query_returns_the_same_rows_on_both_engines`; full real runs agree on every per-slot metric to 1.7e-16 with identical slice fingerprints (`reports/duckdb` vs `reports/bigquery`) | ran | ran | not run (no cloud credentials in CI, by design) |
+| DuckDB and BigQuery give the same rows | `tests/test_bigquery_parity.py::test_every_query_returns_the_same_rows_on_both_engines` (simulated rows: feature values within a relative tolerance of 1e-9, labels and the completeness grid exactly); full real runs agree on every per-slot metric to 1.7e-16 with identical slice fingerprints (`reports/duckdb` vs `reports/bigquery`) | ran | ran | not run (no cloud credentials in CI, by design) |
 | LightGBM vs persistence vs climatology, per slot | `reports/duckdb/*.md`, `*_per_slot_metrics.csv`; run ids inside each file | ran, real data | ran, real data (single split and walk-forward) | simulated data only |
 | Curtailment masking, both views | `sql/eval/per_slot_metrics.sql`, `sql/transform/core_area_actual.sql`; 574 curtailed slots since 2026-05-14, 47 in the sun-up test slots | ran | ran | tests |
 | Airflow DAG `pv_pit_backtest_dag` with fallback branch | `dags/`, `docker/dag_smoke_test.sh`: three `airflow dags test` runs. Model on the normal day (48 slots `model`); persistence when inputs missed the gate (48 slots `persistence`, green run); persistence from the rescue task when training is made to fail (48 slots, red run) | **not run** (Docker is not installed on this machine) | not run | ran on every push to main and every pull request |
@@ -34,7 +34,7 @@ Environments:
 | MLflow champion vs challenger (stretch 2) | `src/pvpit/shadow.py`, `reports/duckdb/day_ahead_shadow.*`; registry aliases set | ran, real data, SQLite store | not run | ran against the MLflow server container, simulated data |
 | Price-weighted error (stretch 3) | `sql/eval/price_weighted.sql`, hand-arithmetic test | ran, real prices | ran | test |
 | Second decision clock (stretch 4) | `p_clock = 'intraday'`, `reports/duckdb/intraday_walk_forward.*` | ran | parity test covers both clocks | tests |
-| As-of audit on every backtest run | `sql/checks/asof_audit.sql`, `backtest.asof_audit`: 0 of 10,176 feature rows newer than their decision, on each of the five reported runs | ran | ran | simulated data |
+| As-of audit by the backtest command, before it writes a report | `sql/checks/asof_audit.sql`, `backtest.asof_audit`: 0 of 10,176 feature rows newer than their decision, on each of the five reported runs | ran | ran | simulated data |
 | A source outage does not stop the run | `daily.fetch_latest`, `tests/test_ingest.py::test_a_source_that_is_down_does_not_stop_the_fetch` | unit test only | not run | unit test only |
 | Live collection with observed availability times | `pvpit collect --auto`, hourly from 2026-12-12 on my PC (Windows Task Scheduler, ends 19 December). First rows: forecast run 2026-12-12 00:00 UTC stamped `observed` at its fetch time (later than the modelled time, so the fetch counts); outcome of every pass in `data/collect_log.jsonl` | running | not fed (local only) | unit tests |
 | Zero secrets | gitleaks 8.30.1 over the full history: no leaks found | ran before every push | n/a | ran |
@@ -66,10 +66,11 @@ Where I built something different from the obvious approach, and why. The short 
 16. **Grid points.** Seven prefectural capitals instead of one point; still not capacity-weighted.
 17. **Stale forecast limit.** A run older than 30 hours at the decision time counts as missing.
 18. **Live fetch.** A run the provider has not published yet is not recorded as a hole; only a run still refused (HTTP 400 or 404) 48 hours after issue is. Any other error is retried on the next run.
-19. **Two paths to persistence.** A fallback branch covers late inputs. A failed task needs its own path, or the day has no forecast: `rescue_persistence` runs when anything upstream failed, and the report task turns the run red. The backtest moved beside the forecast so a diagnostic cannot block the bid.
+19. **Two paths to persistence.** A fallback branch covers late inputs. A failed task needs its own path, or the day has no forecast: `rescue_persistence` runs when a task on the forecast path failed or could not run, and the report task turns the run red. It needs the warehouse to be readable and writable. A failure of the diagnostic backtest alone does not start it: the model forecast stands and the report still turns the run red. The backtest moved beside the forecast so a diagnostic cannot block the bid.
 20. **Tie-break on equal publication time.** Fetch times are whole seconds; versions of a slot with the same `known_at` are ordered by batch id so replays and both engines agree. Copies that share a stamp because both were fetched before the modelled time are different: the later fetch is the newer version, so the clean table keeps only that one.
 21. **One batch per landed copy.** The batch id includes the fetch stamp, so a file that reverts to earlier content is a new version and a rebuild cannot load a copy twice.
-22. **The decision time is the market close.** Kept at 10:00:00 with `<=`, so the boundary test (09:59 in, 10:01 out) stays exact. A strict 09:20 cut-off would leave out two morning actuals a day (the 08:00 and 08:30 slots of D-1, known at 09:30 and 10:00 under the modelled lag), and the live run starts at 09:20 with whatever it has fetched, so live can see up to two slots fewer than the backtest; listed as a limitation.
+22. **The decision time is the market close.** Kept at 10:00:00 with `<=`, so the boundary test (09:59 in, 10:01 out) stays exact. A strict 09:20 cut-off would leave out two morning actuals a day (the 08:00 and 08:30 slots of D-1, known at 09:30 and 10:00 under the modelled lag), and the live run starts at 09:20 with whatever it has fetched, so under the modelled schedule the backtest counts two slots that a strict 09:20 cut-off would not; what a live run has also depends on fetch timing and the source. Listed as a limitation; no backtest with an earlier cut-off was run.
+23. **Fallback slots are scored where they fell.** The backtest falls back slot by slot. Over whole days the fallback chain wrote 72 of 2,688 slots: 12 on 10 November, 48 on 4 December, 12 on 9 December. The headline scores the sun-up hours only, and there it is 22 of 1,232 slots, all on 4 December; the 12 slots on each of the other two days were outside the scored hours. The daily DAG switches the whole day when any slot is incomplete, so the headline is not an exact score of the DAG's policy. Counted from the stored predictions of the published run.
 
 ## Defects the tests found in my own code
 
@@ -85,13 +86,13 @@ Found in a second review pass before publishing, by an AI reviewer (it found no 
 
 | Finding | Defect | Fix |
 |:--|:--|:--|
-| Fallback unreachable on failure | The fallback sat behind the branch, and the branch behind the load. A source returning 503, or a failed training task, left no forecast for the day. | Fetch errors no longer fail the load; `rescue_persistence` runs on any failure; the backtest runs beside the forecast. A third CI scenario injects a training failure. |
+| Fallback unreachable on failure | The fallback sat behind the branch, and the branch behind the load. A source returning 503, or a failed training task, left no forecast for the day. | Fetch errors no longer fail the load; `rescue_persistence` runs on a failure anywhere on the forecast path; the backtest runs beside the forecast. A third CI scenario injects a training failure. |
 | Late first copy back-dated | "Public before go-live" alone chose the modelled time, so an old slot first fetched on 20 Dec was stamped 8 Dec. | The fetch must also fall in the initial download window. `test_first_copy_fetched_after_the_backfill_is_not_back_dated`. |
 | No tie-break | Two files with the same slot, landed in the same second, got the same `known_at`; which one won was arbitrary. 0 such groups in the archive at the time; the hourly collection has since produced 33 (two files fetched in the same second on 12 December), all with identical values. | `batch_id DESC` in the three orderings. |
 | Reverted file | A, B, A: the third copy shared a batch id with the first, so it was ignored incrementally and duplicated on a rebuild. | Batch id includes the fetch stamp. |
 | Yen total not repeatable | The price-weighted total moved by 0.000008 yen in 5.8 billion between runs (float sum order). | Whole yen per slot, summed as integers. |
 | Transient errors became holes | Any non-200 for a run older than 48 h was recorded as "provider missing" for good. | Only 400 and 404 are. |
-| Docs ahead of the code | The README described a per-row audit and a DAG comment mentioned an SLA before either existed in code. | The audit now runs in every backtest; the comment says what the timeouts do and do not do. |
+| Docs ahead of the code | The README described a per-row audit and a DAG comment mentioned an SLA before either existed in code. | The backtest command now runs the audit before it writes a report; the comment says what the timeouts do and do not do. |
 
 Found in an AI review after publishing:
 
@@ -127,6 +128,6 @@ All accessed 2026-12-12. Nothing downloaded is committed.
 
 ## Known weak points
 
-See "Limitations" in the README. The ones that matter most for trusting the headline number: availability times for the whole backfill are modelled; the history is seven months with no winter in training; the actuals are today's revision, not the revision of the day; and the backtest cut-off is the gate itself, where a live run would stop a little earlier.
+See "Limitations" in the README. The ones that matter most for trusting the headline number: availability times for the whole backfill are modelled; the history is seven months with no full winter or annual cycle in training; the actuals are today's revision, not the revision of the day; and the backtest cut-off is the gate itself, where a live run would stop a little earlier.
 
 Not verifiable from here: that the weather API serves each run exactly as issued, and that curtailment figures are published with the same delay as output.

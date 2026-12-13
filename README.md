@@ -42,7 +42,7 @@ flowchart LR
   T --> I[forecast]
   T --> BT[backtest]
   D -- no --> P[persistence fallback]
-  X[any task fails] -.-> P
+  X[forecast-path task fails] -.-> P
   F -.->|same SQL| T
   F -.->|same SQL| BT
   F -.->|same SQL| I
@@ -61,7 +61,7 @@ make lint    # ruff, ruff format, mypy --strict
 
 Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the locked dependencies). Without `make` (Windows), run the right-hand side of the target, for example `uv run pvpit demo`. Other targets: `make collect` (one pass of the live archive, meant to be scheduled hourly), `make walk-forward`, `make intraday`, `make shadow`, `make sensitivity`, `make page`, `make demo-bq`, `make test-bq`, `make tf-check`, `make airflow-demo`.
 
-`make demo` runs on DuckDB so it needs no cloud account. The SQL is written once, in BigQuery dialect; DuckDB runs a mechanical translation of the same files. That the two give the same answer is tested, not assumed (see Results).
+`make demo` runs on DuckDB so it needs no cloud account. The SQL is written once, in BigQuery dialect; DuckDB runs a mechanical translation of the same files. That the two agree is tested, not assumed: on simulated rows in a test, and on the real runs by matching slice fingerprints and per-slot metrics that agree within rounding (see Results).
 
 ## How it is built, in build order
 
@@ -114,7 +114,7 @@ Real archive: 835 runs landed with 1,362,816 expected cells, 0 missing; 21 of 85
 
 [sql/tvf/asof_features.sql](sql/tvf/asof_features.sql) is a table function, `core.asof_features(first_day, last_day, clock)`. For each 30-minute slot it works out the decision time and then reads only rows with `available_at <= decision_ts` (forecasts) or `known_at <= decision_ts` (actuals), taking the latest forecast run that qualifies. [sql/tvf/labels_asof.sql](sql/tvf/labels_asof.sql) does the same for training labels: the latest published version of each slot at a cutoff.
 
-Training, backtest and the live forecast all call these two functions through [sql/queries](sql/queries). There is no time filtering in Python. A test fails the build if any comparison on `available_at` or `known_at` appears in another SQL file, or if Python code compares those columns or `decision_ts`.
+Training, backtest and the live forecast all call these two functions through [sql/queries](sql/queries). There is no time filtering in Python. A pattern check fails the build if a plain comparison on `available_at` or `known_at` appears in another SQL file, or if Python code compares those columns or `decision_ts`. It is a regular expression: it catches the usual ways of writing a second copy of the rule, not every possible one.
 
 `pvpit asof 2026-11-20` prints what the gate saw for one delivery day: the decision time, which forecast run served each slot, and how old the persistence value is.
 
@@ -152,7 +152,7 @@ The area total has no outage information, so no outage masking is possible at th
 There are two reasons to serve persistence, and they are kept apart:
 
 - **Late inputs are normal.** `gate_check` is a branch. If the forecast inputs for tomorrow are not complete as of 10:00, the run skips the model, goes to `fallback_persistence`, and ends green. A source that is down at fetch time does not fail the run either: the load carries on with what the archive holds and the gate decides.
-- **A failed task is not normal.** If a task on the forecast path fails or times out (a broken load, a training error), `rescue_persistence` still writes a persistence forecast, as long as the warehouse can be read, and the run ends red. If only the diagnostic backtest fails, the model forecast stands and the run still ends red.
+- **A failed task is not normal.** If a task on the forecast path fails or times out (a broken load, a training error), `rescue_persistence` writes a fallback forecast (persistence first, then climatology, then zero), as long as the warehouse can be read and written, and the run ends red. If only the diagnostic backtest fails, the model forecast stands and the run still ends red.
 
 Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute timeout per attempt and most have one retry, so a slow task can use more than 20 of the 40 minutes, and a real deadline alert is listed under production below. The DAG has no logic of its own: each task calls the `pvpit` command, which is installed in its own virtualenv in the image, and passes only the delivery date. Every cutoff is derived from that date in SQL, so re-running an old DAG run replays that day as it was.
 
@@ -172,7 +172,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 | Test | What it proves |
 |:--|:--|
-| `test_forecast_available_at_0959_is_used_and_1001_is_not` | Two planted forecast runs, one available at 09:59 JST and one at 10:01. Only the 09:59 one reaches the features. |
+| `test_forecast_available_at_0959_is_used_and_1001_is_not` | Two planted forecast runs, one fetched at 09:59 JST and one at 10:01. Only the 09:59 one reaches the features. (The 10:01 run is issued too late to count before 10:30 in any case; the test two rows down pins the boundary to the second.) |
 | `test_actual_known_at_0959_is_used_and_1001_is_not` | The same for actuals feeding persistence and lag features. |
 | `test_forecast_available_exactly_at_the_gate_is_used` | The boundary is `<=`, on purpose, and pinned. |
 | `test_persistence_takes_the_most_recent_slot_already_published` | Persistence is 24 h old for early slots and 48 h for late ones, never a value from the future. |
@@ -298,7 +298,7 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 - **Actuals are preliminary values as of the download.** The operator's earlier revisions cannot be recovered. For the backfilled period the replay reproduces *timing*, not the revision state on the day.
 - **Area total only.** No plant data, so no outage masking. "Potential" output relies on the operator's published curtailment estimate. On 10 and 11 November 2026 the source reported a flat 17 MW through the night; it is kept as published.
 - **Capacity is approximate.** Four dated figures from the operator; the latest (9,960 MW) normalises the whole window, and whether it is AC or DC is not verified. Adding a newer figure changes the normalisation and the model's target scaling, so a replay is exact only for a fixed capacity table.
-- **The backtest gate is the market close itself.** The decision time is 10:00:00 and the rule is `<=`. With the modelled one-hour lag, the 08:00 slot of D-1 counts as known at 09:30 and the 08:30 slot at exactly 10:00 in the backfill, so a strict 09:20 cut-off would leave out two early-morning slots a day that the backtest uses, in persistence and the lag features. The live run's 09:20 is a start time, not a data cut-off: its SQL cut-off is still 10:00, and it sees whatever its load task had fetched when it ran. A bid needs lead time as well. So a live run can see up to two morning slots fewer than the backtest. A production system sets the data cut-off ahead of the gate, and the backtest should then use the same one; that backtest was not run here.
+- **The backtest gate is the market close itself.** The decision time is 10:00:00 and the rule is `<=`. With the modelled one-hour lag, the 08:00 slot of D-1 counts as known at 09:30 and the 08:30 slot at exactly 10:00 in the backfill, so a strict 09:20 cut-off would leave out two early-morning slots a day that the backtest uses, in persistence and the lag features. The live run's 09:20 is a start time, not a data cut-off: its SQL cut-off is still 10:00, and it sees whatever its load task had fetched when it ran. A bid needs lead time as well. So under the modelled publication schedule, two morning slots a day count at 10:00 that a strict 09:20 cut-off would not have; what a live run really has also depends on when its fetch ran and on the source being up. A production system sets the data cut-off ahead of the gate, and the backtest should then use the same one; that backtest was not run here.
 - **Coarse weather input.** Seven grid points at prefectural capitals, not weighted by where the panels are. Hourly forecasts are applied to both half-hour slots without interpolation: radiation is the mean of the hour, the other variables are end-of-hour values, and the clear-sky ratio divides an hourly mean by a half-hour sun position, so it is jagged at low sun.
 - **Untuned point forecast.** Fixed hyperparameters, no probabilistic output. The feature ladder in Results shows no measurable benefit from the features built from past output on this window: without them the score is slightly better, and the interval of the difference includes zero. I left the published model as it is, because dropping them now would be choosing features on the test window.
 - **The promotion decision used the test window.** The shadow comparison and the reported test window are the same 56 days, so those days are not an unbiased estimate for the promoted challenger. The paired day bootstrap in Results puts its lead only just clear of zero. The written rule looks at the point estimate alone; I read the result as a reason to keep the challenger in shadow on new days, and the rule should ask for the interval too.
@@ -327,12 +327,12 @@ I built this in one day, 12 December 2026, with AI coding agents (Claude Code), 
 
 What I held fixed:
 
-- One as-of rule, in SQL, used by training, backtest and serving, with a test that fails if a second copy appears.
+- One as-of rule, in SQL, used by training, backtest and serving, with a pattern check that fails the build if a second copy of the predicate appears.
 - An append-only archive that records when each value became known.
 - Public data only.
-- Every number in this README comes from the code, and CI checks it against the report files.
+- The summary line and the Results block of this README are written from the report files by a script, and CI checks that they match. Numbers elsewhere in the text were copied by hand from the same reports and from queries on the archive.
 
-What review caught, each fixed with a test ([CLAIMS.md](CLAIMS.md) has the full list). The reviewers were AI agents as well, run as separate passes over the finished code; no human colleague reviewed this.
+What review caught ([CLAIMS.md](CLAIMS.md) has the full list). Code defects were fixed with a test; findings about wording and about the page were fixed by correcting the text and checking the page in a browser. The reviewers were AI agents as well, run as separate passes over the finished code; no human colleague reviewed this.
 
 - Before publishing: a late re-download that was back-dated, a label embargo that a fetch-time heuristic broke, two identical backtests that disagreed by up to 66 MW, and a failed task that left the day without a forecast.
 - After publishing: history and live operation stamped availability by different rules, so a live gate could have served a forecast run that no training row used.

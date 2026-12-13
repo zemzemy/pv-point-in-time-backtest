@@ -4,12 +4,12 @@
         -> train -> forecast                      (forecast inputs made the gate)
                  -> backtest                      (diagnostic, never in the way of the forecast)
         -> fallback_persistence                   (they did not)
-    forecast / fallback_persistence -> rescue_persistence   (only if something upstream failed)
+    forecast / fallback_persistence -> rescue_persistence   (only if a forecast-path task failed)
     -> report
 
 There are two different reasons to serve persistence, and they are kept apart. Late inputs
 are normal: the branch takes the fallback and the run is green. A failed task is not normal:
-the rescue task still writes a persistence forecast, and the run ends red.
+the rescue task writes a fallback forecast if the warehouse can still be read, and the run ends red.
 
 The DAG holds no business logic and no timestamps of its own. Every task shells out to the
 `pvpit` CLI, which is installed in its own virtualenv so the pipeline's dependencies (pandas,
