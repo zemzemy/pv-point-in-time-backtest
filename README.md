@@ -118,9 +118,9 @@ Training, backtest and the live forecast all call these two functions through [s
 
 `pvpit asof 2026-11-20` prints what the gate saw for one delivery day: the decision time, which forecast run served each slot, and how old the persistence value is.
 
-`pvpit page` ([src/pvpit/page.py](src/pvpit/page.py)) draws the same answer for every day of the test window, in one HTML file that opens offline: a timeline of what was known at the gate, the forecast made from it against what happened, the results, and the paths the DAG takes on a bad day. It asks the two functions above and reads the report files; it holds no time logic of its own and refuses to render if the stored predictions no longer reproduce the report. The file embeds source values, so it is written to the data directory and not committed.
+`pvpit page` ([src/pvpit/page.py](src/pvpit/page.py)) draws the same answer for every day of the test window, in one HTML file that opens offline: a timeline of what was known at the gate, the forecast made from it against what happened, the results, and the paths the DAG takes on a bad day. It asks the two functions above and reads the report files; it is written to hold no time logic of its own. It refuses to render unless every model has 48 stored predictions for each test day and the headline daylight error of the stored run matches the report. That catches a warehouse and a report that have drifted apart; it does not compare every metric or every value. It needs the warehouse that holds the walk-forward run named in `reports/`, so run `make walk-forward` and `make sensitivity` first; `make demo` alone is not enough. The file embeds source values, so it is written to the data directory and not committed.
 
-Each output row also carries `feature_asof_max`, the newest timestamp of anything that went into it, so "nothing is newer than the decision" can be counted on every row. Each backtest run does that and stops if the count is not zero. It is an audit, not the guard: the guard is the predicate inside the function.
+Each output row also carries `feature_asof_max`, the newest timestamp of anything that went into it, so "nothing is newer than the decision" can be counted on every row. The backtest command does that before it writes a report, and stops if the count is not zero. It is an audit, not the guard: the guard is the predicate inside the function.
 
 ### 6. Model and baselines
 
@@ -152,11 +152,11 @@ The area total has no outage information, so no outage masking is possible at th
 There are two reasons to serve persistence, and they are kept apart:
 
 - **Late inputs are normal.** `gate_check` is a branch. If the forecast inputs for tomorrow are not complete as of 10:00, the run skips the model, goes to `fallback_persistence`, and ends green. A source that is down at fetch time does not fail the run either: the load carries on with what the archive holds and the gate decides.
-- **A failed task is not normal.** If any task fails or times out (a broken load, a training error), `rescue_persistence` still writes a persistence forecast and the run ends red.
+- **A failed task is not normal.** If a task on the forecast path fails or times out (a broken load, a training error), `rescue_persistence` still writes a persistence forecast, as long as the warehouse can be read, and the run ends red. If only the diagnostic backtest fails, the model forecast stands and the run still ends red.
 
-Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute timeout, and a real deadline alert is listed under production below. The DAG has no logic of its own: each task calls the `pvpit` command, which is installed in its own virtualenv in the image, and passes only the delivery date. Every cutoff is derived from that date in SQL, so re-running an old DAG run replays that day as it was.
+Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute timeout per attempt and most have one retry, so a slow task can use more than 20 of the 40 minutes, and a real deadline alert is listed under production below. The DAG has no logic of its own: each task calls the `pvpit` command, which is installed in its own virtualenv in the image, and passes only the delivery date. Every cutoff is derived from that date in SQL, so re-running an old DAG run replays that day as it was.
 
-`make airflow-demo` builds the image and runs the DAG three times on a simulated archive: a normal day, a day where the provider was down before the gate, and a day where training is made to fail. CI does this on every push and checks what served each day and that the failed run ends red.
+`make airflow-demo` builds the image and runs the DAG three times on a simulated archive: a normal day, a day where the provider was down before the gate, and a day where training is made to fail. CI does this on every push to main and every pull request, and checks what served each day and that the failed run ends red.
 
 ### 9. Terraform
 
@@ -168,7 +168,7 @@ Nothing in the DAG checks the wall clock against 10:00; tasks have a 10-minute t
 
 ## Leakage tests
 
-`make test` runs 104 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
+`make test` runs 105 tests on DuckDB; `make test-bq` runs 3 more on real BigQuery. The ones that matter most:
 
 | Test | What it proves |
 |:--|:--|
@@ -305,7 +305,7 @@ Read these with the Limitations below in mind. In particular: seven months of hi
 - **Price weighting is a proxy.** Errors are valued at the day-ahead area price as if the whole area were one balancing group. Real cost depends on imbalance prices, which are not ingested.
 - **The intraday run changes only the clock.** It uses the newest forecast run and same-slot history available one hour before delivery, but not the last few observed slots as features, and its persistence baseline is same-slot, not latest-observation. It understates what an intraday model can do.
 - **What was not run.** Docker is not installed on my machine, so the Compose stack (Airflow, MLflow) is verified in GitHub Actions only, with `airflow dags test` on a simulated archive; the scheduler was not left running for days, and the live-fetch path inside Airflow was not run (its error handling is unit-tested). The DAG runs the DuckDB engine; the BigQuery engine was run from the command line. The Terraform budget and GitHub OIDC resources pass `validate` but were not applied.
-- **Provider holes.** 21 of 856 scheduled runs are absent at the provider and one is empty. In the test window this put three delivery days partly or fully on the fallback chain.
+- **Provider holes.** 21 of 856 scheduled runs are absent at the provider and one is empty. In the test window this put three delivery days partly or fully on the fallback chain: 72 of 2,688 slots, written by persistence and counted in the model's row of the results. The backtest falls back slot by slot; the daily DAG switches the whole day when any slot is incomplete, so the headline is not an exact score of the DAG's policy.
 
 ## What I'd do in production
 
@@ -337,7 +337,7 @@ What review caught, each fixed with a test ([CLAIMS.md](CLAIMS.md) has the full 
 - Before publishing: a late re-download that was back-dated, a label embargo that a fetch-time heuristic broke, two identical backtests that disagreed by up to 66 MW, and a failed task that left the day without a forecast.
 - After publishing: history and live operation stamped availability by different rules, so a live gate could have served a forecast run that no training row used.
 - Also after publishing: three questions the results could not answer (what a straight line on irradiance scores, whether the challenger's lead is more than noise, what the availability margin costs). They became `pvpit sensitivity`, and the answers are in Results.
-- Added the day after, 13 December: `pvpit page`, a picture of the same answers for walking someone through the project.
+- Added the day after, 13 December: `pvpit page`, a picture of the same answers for walking someone through the project. Two AI reviews of the page followed, the second by a different tool. They found a forecast run that could be drawn on the wrong side of the gate, a known actual drawn at a later revision's height, a day served entirely by the fallback labelled as the model's error, and sentences that said more than the evidence.
 
 About the commit history: I worked locally and recorded the first version as eleven commits at once, so they share a timestamp. The first CI runs, including one that failed, are in the private repository I developed in. This public repository is a clean copy made the same day, because the working one held personal notes.
 

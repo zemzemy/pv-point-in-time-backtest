@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A time machine for day-ahead solar forecasts</title>
 <style>
@@ -102,10 +103,10 @@ code { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--panel)
 <section id="pick">
   <p class="kicker">Step 1</p>
   <h2>Pick a delivery day</h2>
-  <p class="say">Each bar is one delivery day of the test: the model's error over the daylight hours, as a share of installed capacity. Click a bar, or use the arrow keys.</p>
-  <div class="controls"><button id="prev">&larr; Previous day</button><select id="daysel" aria-label="Delivery day"></select><button id="next">Next day &rarr;</button></div>
-  <div class="card"><svg id="strip" viewBox="0 0 1100 150" role="img" aria-label="Model error per delivery day"></svg>
-    <div class="legend"><span class="key"><i class="box" style="background:var(--model)"></i>model error that day</span><span class="key"><i class="box" style="background:var(--ink)"></i>selected day</span><span class="key"><i class="dot" style="background:var(--target)"></i>some slots served by the fallback (forecast inputs incomplete at the gate)</span></div>
+  <p class="say">Each bar is one delivery day of the test: the error of the forecast as served (the model, or its persistence fallback) over the daylight hours, as a share of installed capacity. Click a bar, or use the arrow keys.</p>
+  <div class="controls"><button id="prev">&larr; Previous day</button><select id="daysel" aria-label="Delivery day"></select><button id="next">Next day &rarr;</button><button id="worst">Worst day</button></div>
+  <div class="card"><svg id="strip" viewBox="0 0 1100 150" role="img" aria-label="Forecast error per delivery day"></svg>
+    <div class="legend"><span class="key"><i class="box" style="background:var(--model)"></i>forecast error that day</span><span class="key"><i class="box" style="background:var(--ink)"></i>selected day</span><span class="key"><i class="dot" style="background:var(--target)"></i>some slots served by the fallback (forecast inputs incomplete at the gate)</span></div>
   </div>
 </section>
 
@@ -122,13 +123,14 @@ code { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--panel)
       <span class="key"><i class="box" style="background:#fff;border:2px solid var(--target)"></i>slot to forecast</span>
     </div>
     <div class="tiles" id="gatetiles"></div>
+    <p class="small" style="margin-top:10px" id="gatelimits"></p>
   </div>
 </section>
 
 <section id="forecast">
   <p class="kicker">Step 3</p>
   <h2>The forecast made at that gate</h2>
-  <p class="say">These are the stored predictions of the backtest run, 48 half-hour slots, against what the area then produced. Climatology and persistence are the two baselines the model has to beat.</p>
+  <p class="say">These are the stored predictions of the backtest run, 48 half-hour slots, against the area's potential output (metered plus curtailed). Climatology and persistence are the two baselines the model has to beat.</p>
   <div class="card"><div class="legend" id="fclegend"></div>
     <svg id="chart" viewBox="0 0 1100 340" role="img" aria-label="Forecast and actual output per half-hour slot"></svg>
     <div class="tiles" id="daytiles"></div>
@@ -141,7 +143,7 @@ code { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--panel)
   <h2 id="resulttitle">The result</h2>
   <p class="say">Mean absolute error per half-hour slot (nMAE), daylight hours, as a share of installed capacity. These numbers are read from the same report files as the README.</p>
   <div class="grid2">
-    <div class="card"><h3>Model against the two baselines</h3><p class="small" id="headnote"></p><div class="bars" id="headbars"></div></div>
+    <div class="card"><h3>Forecast as served against the two baselines</h3><p class="small" id="headnote"></p><div class="bars" id="headbars"></div></div>
     <div class="card"><h3>Why the number can be trusted</h3><p class="small">Each line says how it is checked.</p><div id="trust"></div></div>
   </div>
   <div class="grid3" id="checks" style="margin-top:14px"></div>
@@ -150,12 +152,12 @@ code { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--panel)
 <section id="failure">
   <p class="kicker">Step 5</p>
   <h2>When inputs are late or a task fails</h2>
-  <p class="say">A forecast that arrives after 10:00 is worth nothing, so the daily run is built to write one on a bad day too. Pick a case to see which path the Airflow DAG takes.</p>
+  <p class="say">A forecast that arrives after 10:00 is worth nothing, so the daily run is built to write one on a bad day too. Pick a case to see which path the Airflow DAG takes. The three cases are illustrations, run in CI on a synthetic archive. They are not tied to the day selected above.</p>
   <div class="card">
     <div class="controls" id="cases"></div>
     <svg id="dag" viewBox="0 0 1100 256" role="img" aria-label="Daily run and its fallback paths"></svg>
     <div class="outcome" id="outcome"></div>
-    <p class="small" style="margin-top:10px">The run starts at 09:20 and caps each task at 10 minutes. It does not check the clock against the gate itself: in production that alert belongs to the scheduler.</p>
+    <p class="small" style="margin-top:10px">The run starts at 09:20. A task has a 10-minute timeout per attempt and, for most tasks, one retry, so a slow task can use more than 20 minutes. Nothing checks the clock against the gate: in production that alert belongs to the scheduler. The rescue covers a failure on the forecast path while the warehouse can still be read.</p>
     <p class="small" style="margin-top:10px" id="realfallback"></p>
   </div>
 </section>
@@ -180,8 +182,8 @@ const J = 9 * 3600e3, HOUR = 3600e3;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SERIES = [
-  { key: "actual_mw", name: "Actual output", color: "var(--actual)", width: 2.6 },
-  { key: "lightgbm_mw", name: "Model", color: "var(--model)", width: 2.6 },
+  { key: "actual_mw", name: "Potential output", color: "var(--actual)", width: 2.6 },
+  { key: "lightgbm_mw", name: "Forecast as served", color: "var(--model)", width: 2.6 },
   { key: "climatology_mw", name: "Climatology", color: "var(--clim)", width: 2 },
   { key: "persistence_mw", name: "Persistence", color: "var(--pers)", width: 2 },
 ];
@@ -258,7 +260,8 @@ const usesFallback = (day) => Object.keys(day.served_by).some((rung) => rung !==
 const headline = (name) => (D.headline.find((row) => row.model === name) || {}).nMAE_potential;
 
 function renderChips() {
-  const m = D.meta, box = $("chips");
+  const m = D.meta, box = $("chips"), usableAfter = (m.measured_latency_minutes + m.latency_margin_minutes) / 60;
+  $("gatelimits").textContent = "What this replay can and cannot show: for history loaded in one go, publication times are modelled (a forecast run counts as usable " + usableAfter + " h after its issue time, an actual a fixed delay after its slot ends), and the values are the revisions available at download, not necessarily those of that morning. The cutoff is market close, 10:00. The daily run in step 5 starts at 09:20, so a live run would see slightly less than this picture.";
   const add = (label, value) => { const c = el("span", { class: "chip" }, box, label + " "); el("b", {}, c, value); };
   add("Personal project,", "public data only");
   add("Test window", dayLabel(m.test_first).slice(4) + " to " + dayLabel(m.test_last).slice(4));
@@ -293,7 +296,7 @@ function renderStrip() {
     const hit = sv("rect", { x: left + i * step, y: top - 10, width: step, height: base - top + 12, fill: "transparent", style: "cursor:pointer" }, svg);
     hit.addEventListener("click", () => select(i));
     hover(hit, dayLabel(day.delivery_date), [
-      { label: "Model", value: pct(day.nmae.lightgbm), color: "var(--model)" },
+      { label: "Forecast as served", value: pct(day.nmae.lightgbm), color: "var(--model)" },
       { label: "Climatology", value: pct(day.nmae.climatology), color: "var(--clim)" },
       { label: "Persistence", value: pct(day.nmae.persistence), color: "var(--pers)" },
       { label: "Served by", value: Object.keys(day.served_by).map((rung) => rung + " " + day.served_by[rung]).join(", ") },
@@ -341,20 +344,20 @@ function renderTimeline() {
     sv("line", { x1: xs(issued), x2: xs(usable), y1: y, y2: y, stroke: used ? "var(--known)" : "var(--rest)", "stroke-width": 2 }, svg);
     sv("circle", { cx: xs(issued), cy: y, r: 2.5, fill: used ? "var(--known)" : "var(--rest)" }, svg);
     sv("circle", { cx: xs(usable), cy: y, r: 7, fill: used ? "var(--known)" : "#fff", stroke: used ? "#fff" : "var(--rest)", "stroke-width": 2 }, svg);
-    if (used) sv("text", { x: xs(usable) - 12, y: y - 9, "text-anchor": "end", "font-size": 12, "font-weight": 600, fill: "var(--known)", stroke: "var(--known-bg)", "stroke-width": 4, "paint-order": "stroke" }, svg, "issued " + hm(issued) + ", used for " + run.used_slots + " slots");
+    if (used) sv("text", { x: xs(usable) - 12, y: y - 9, "text-anchor": "end", "font-size": 12, "font-weight": 600, fill: "var(--known)", stroke: "var(--known-bg)", "stroke-width": 4, "paint-order": "stroke" }, svg, "issued " + hm(issued) + ", newest run for " + run.used_slots + " slots");
     const hit = sv("circle", { cx: xs(usable), cy: y, r: 14, fill: "transparent" }, svg);
     hover(hit, "Forecast run issued " + dhm(issued), [
       { label: "Usable in the archive from", value: dhm(usable) },
       { label: "That time is", value: run.basis },
-      { label: "Slots of this day that used it", value: String(run.used_slots) },
+      { label: "Slots of this day it is the newest input for", value: String(run.used_slots) },
     ].concat(run.last_available_at !== run.available_at ? [{ label: "Fetched again, stamped", value: dhm(ms(run.last_available_at)) }] : []));
   });
 
   // Lane 2: published actuals for the two days before delivery, then the slots to forecast.
   const laneBase = 268, laneHeight = 74, slotWidth = (xs(start) - xs(start - 0.5 * HOUR));
-  const peak = Math.max(1, Math.max.apply(null, view.actuals.map((a) => a.final_mw || 0).concat(day.slots.map((s) => s.lightgbm_mw || 0))));
+  const peak = Math.max(1, Math.max.apply(null, view.actuals.map((a) => a.shown_mw || 0).concat(day.slots.map((s) => s.lightgbm_mw || 0))));
   view.actuals.forEach((a) => {
-    const t = ms(a.slot_start), value = a.final_mw || 0, height = Math.max(2, value / peak * laneHeight);
+    const t = ms(a.slot_start), value = a.shown_mw || 0, height = Math.max(2, value / peak * laneHeight);
     const bar = sv("rect", { x: xs(t) + 0.5, y: laneBase - height, width: Math.max(1, slotWidth - 1), height: height, fill: a.at_gate ? "var(--known)" : "#eaa9a6" }, svg);
     hover(bar, "Slot " + dhm(t), [
       { label: a.at_gate ? "Version the gate had, published" : "Not published by the gate. Latest version", value: dhm(ms(a.known_at)) },
@@ -376,7 +379,7 @@ function renderTimeline() {
 
   const tiles = clear($("gatetiles"));
   const used = view.runs.filter((run) => run.used_slots > 0);
-  tile(tiles, "Forecast runs the gate used, by issue time", used.length ? used.map((run) => dhm(ms(run.issue_time))).join(" and ") : "none usable",
+  tile(tiles, "Newest forecast run behind each slot, by issue time", used.length ? used.map((run) => dhm(ms(run.issue_time))).join(" and ") : "none usable",
     used.length ? used.map((run) => run.used_slots + " slots, usable from " + dhm(ms(run.available_at))).join("; ") : "The fallback chain serves this day.");
   const known = view.actuals.filter((a) => a.at_gate), revised = known.filter((a) => a.gate_mw !== a.final_mw).length;
   tile(tiles, "Actuals published by the gate", known.length ? "up to the " + hm(ms(known[known.length - 1].slot_start)) + " slot on " + dm(ms(known[known.length - 1].slot_start)) : "none in this window",
@@ -434,18 +437,19 @@ function renderChart() {
   hit.addEventListener("pointerleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); dots.forEach((dot) => dot.setAttribute("visibility", "hidden")); });
 
   const legend = clear($("fclegend"));
-  for (const series of SERIES) { const key = el("span", { class: "key" }, legend); el("i", { style: "background:" + series.color }, key); key.appendChild(document.createTextNode(series.name + (series.key === "actual_mw" ? " (metered plus curtailed)" : ""))); }
+  for (const series of SERIES) { const key = el("span", { class: "key" }, legend); el("i", { style: "background:" + series.color }, key); key.appendChild(document.createTextNode(series.name + (series.key === "actual_mw" ? " (metered plus curtailed)" : series.key === "lightgbm_mw" ? " (model, or its fallback)" : ""))); }
 
   const tiles = clear($("daytiles"));
-  tile(tiles, "Model error this day", pct(day.nmae.lightgbm), "Climatology " + pct(day.nmae.climatology) + ", persistence " + pct(day.nmae.persistence) + " (daylight hours).");
+  const modelSlots = day.served_by.model || 0;
+  tile(tiles, "Forecast error this day", pct(day.nmae.lightgbm), (modelSlots === 0 ? "The model made no forecast this day: this is the fallback's error. " : modelSlots < slots.length ? "Model and fallback slots together. " : "") + "Climatology " + pct(day.nmae.climatology) + ", persistence " + pct(day.nmae.persistence) + " (daylight hours).");
   const rungs = Object.keys(day.served_by);
   tile(tiles, "Served by", rungs.map((rung) => rung + ": " + day.served_by[rung] + " slots").join(", "),
     usesFallback(day) ? "Forecast inputs were not complete at the gate, so the fallback chain wrote these slots." : "Every slot had a complete forecast run at the gate.");
   const curtailed = slots.filter((s) => s.curtailed).length;
-  tile(tiles, "Curtailed slots", String(curtailed), curtailed ? "Scored against potential output (metered plus curtailed), so curtailment is not counted as model error." : "No curtailment was reported for this day.");
+  tile(tiles, "Curtailed slots", String(curtailed), curtailed ? "Scored against potential output (metered plus curtailed), so curtailment is not counted as forecast error." : "No curtailment was reported for this day.");
 
   const holder = clear($("daytable")), table = el("table", {}, holder), head = el("tr", {}, el("thead", {}, table));
-  for (const name of ["Slot", "Actual MW", "Model MW", "Climatology MW", "Persistence MW", "Irradiance W/m²", "Served by"]) el("th", {}, head, name);
+  for (const name of ["Slot", "Potential MW", "Served MW", "Climatology MW", "Persistence MW", "Irradiance W/m²", "Served by"]) el("th", {}, head, name);
   const body = el("tbody", {}, table);
   const cell = (v) => v == null ? "" : Math.round(v).toLocaleString("en-US");
   for (const s of slots) {
@@ -469,18 +473,20 @@ function barRows(holder, rows, mainName, digits) {
 function renderResult() {
   const m = D.meta;
   $("resulttitle").textContent = "The result over " + m.test_days + " real test days";
-  $("headnote").textContent = "Walk-forward" + (m.fold_days ? ", retrained every " + m.fold_days + " days" : "") + (m.folds ? ", " + m.folds + " folds" : "") + ". Lower is better.";
+  let allSlots = 0, fallbackSlots = 0;
+  for (const day of D.days) for (const rung in day.served_by) { allSlots += day.served_by[rung]; if (rung !== "model") fallbackSlots += day.served_by[rung]; }
+  $("headnote").textContent = "Walk-forward" + (m.fold_days ? ", retrained every " + m.fold_days + " days" : "") + (m.folds ? ", " + m.folds + " folds" : "") + ". Lower is better." + (fallbackSlots ? " " + count(fallbackSlots) + " of " + count(allSlots) + " slots were written by the persistence fallback, slot by slot, and count in the first bar. The daily run in step 5 switches the whole day instead, so this is not an exact score of that policy." : "");
   barRows($("headbars"), [
-    { key: "lightgbm", name: "This model", value: headline("lightgbm") },
+    { key: "lightgbm", name: "Forecast as served", value: headline("lightgbm") },
     { key: "climatology", name: "Climatology", value: headline("climatology") },
     { key: "persistence", name: "Persistence", value: headline("persistence") },
   ], "lightgbm", 1);
   const trust = $("trust"), audit = m.asof_audit;
   const point = (strong, rest) => { const p = el("p", { style: "margin:0 0 8px" }, trust); el("b", { style: "color:var(--ink)" }, p, strong + " "); p.appendChild(document.createTextNode(rest)); };
-  point("09:59 in, 10:01 out.", "A test plants rows on both sides of the gate and only the earlier one is used. Runs on every push.");
-  if (audit) point(count(audit.newer_than_decision) + " of " + count(audit.slot_rows), "feature rows carry anything newer than their decision time. Counted in every backtest run.");
+  point("09:59 in, 10:01 out.", "A test plants rows on both sides of the gate and only the earlier one is used. Runs in CI.");
+  if (audit) point(count(audit.newer_than_decision) + " of " + count(audit.slot_rows), "feature rows carry anything newer than their decision time. Counted by the backtest command that wrote this report.");
   point("Same answer on two engines.", "The same runs on BigQuery scored the same slices and agree with DuckDB on every per-slot metric to within rounding. Run by hand, not in CI.");
-  point("Same slices.", "Fingerprint " + m.slice_fingerprint + " identifies every slot, gate and forecast run that was scored.");
+  point("Same slices.", "Fingerprint " + m.slice_fingerprint + " covers the slots, gates, forecast-run times and training cutoffs that were scored. It is over timestamps, not feature values.");
 
   const checks = clear($("checks")), s = D.sensitivity;
   if (!s) return;
@@ -526,12 +532,12 @@ function renderResult() {
   }
   el("p", { class: "small", style: "margin-top:6px" }, b, "Blue: the interval is clear of zero. Grey: it includes zero, so the difference is not established. Each group has its own scale.");
 
-  const c = el("div", { class: "card" }, checks), scenarios = s.latency_what_if.scenarios, diff = s.latency_what_if.what_if_minus_published;
+  const c = el("div", { class: "card" }, checks), scenarios = s.latency_what_if.scenarios, diff = s.latency_what_if.what_if_minus_published, ready = scenarios.map((sc) => sc.model_ready_slots).filter((v) => v != null);
   el("h3", {}, c, "What does the safety margin cost?");
   el("p", { class: "small" }, c, "A forecast run counts as usable " + (D.meta.measured_latency_minutes + D.meta.latency_margin_minutes) / 60 + " h after its issue time: " + D.meta.measured_latency_minutes / 60 + " h measured once, plus a 1 h margin. The what-if drops the margin, on a scratch copy.");
   const rows = el("div", { class: "bars stack" }, c);
   barRows(rows, scenarios.map((sc, i) => ({ key: i === 0 ? "lightgbm" : "what-if", name: (i === 0 ? "As published, " : "Without the margin, ") + sc.lag_minutes / 60 + " h", value: sc.nMAE_potential.lightgbm, note: "median lead " + sc.median_nwp_lead_hours_sun_up + " h" })), "lightgbm", 2);
-  if (diff) el("p", { class: "small", style: "margin-top:10px" }, c, "Difference " + points(diff.mean_difference) + " points, 95% interval " + points(diff.ci95_low) + " to " + points(diff.ci95_high) + (diff.ci95_low <= 0 && diff.ci95_high >= 0 ? ". The interval includes zero, so fresher forecasts made no measurable difference here." : ". The interval is clear of zero.") + " Erring late only costs freshness; erring early would be leakage.");
+  if (diff) el("p", { class: "small", style: "margin-top:10px" }, c, "Difference " + points(diff.mean_difference) + " points, 95% interval " + points(diff.ci95_low) + " to " + points(diff.ci95_high) + (diff.ci95_low <= 0 && diff.ci95_high >= 0 ? ". The interval includes zero, so fresher forecasts made no measurable difference in error here." : ". The interval is clear of zero.") + (ready.length === 2 && ready[0] !== ready[1] ? " The margin also costs coverage: " + count(ready[0]) + " slots had complete forecast inputs as published, " + count(ready[1]) + " without the margin." : "") + " Erring late costs freshness and coverage; erring early would be leakage.");
 }
 
 const NODE_W = 104, NODE_H = 36;
@@ -551,9 +557,9 @@ const CASES = {
   late: { label: "Forecast inputs are late", run: ["ingest", "validate", "transform", "check", "gate", "fallback", "report"], failed: [], skipped: [],
     edges: START.concat(["gate:fallback", "fallback:report"]),
     text: ["48 slots served by persistence, and the run ends green.", "Late inputs are normal. The gate check sees that the forecast inputs are not complete, skips the model and takes the fallback branch."] },
-  failed: { label: "A task fails", run: ["ingest", "validate", "transform", "check", "gate", "rescue", "report"], failed: ["train"], skipped: ["forecast", "backtest"],
+  failed: { label: "A task fails", run: ["ingest", "validate", "transform", "check", "gate", "rescue"], failed: ["train", "report"], skipped: ["forecast", "backtest"], notes: { report: "ends red" },
     edges: START.concat(["gate:train", "forecast:rescue", "rescue:report"]),
-    text: ["48 slots served by persistence, and the run is marked failed.", "Training fails, so the model forecast never runs. The rescue task starts only when a forecast task failed or could not run. The day still has a forecast, and nobody can mistake it for a normal day."] },
+    text: ["48 slots served by persistence, and the run ends red.", "Training fails, so the model forecast never runs. The rescue task starts only when a forecast task failed or could not run. The report task then fails on purpose: the day has a forecast, and it cannot pass for a normal day."] },
 };
 function renderDag() {
   const svg = clear($("dag")), chosen = CASES[state.scenario], w = NODE_W, h = NODE_H;
@@ -566,27 +572,27 @@ function renderDag() {
     const node = NODES[name], live = chosen.run.indexOf(name) >= 0, failed = chosen.failed.indexOf(name) >= 0, skipped = chosen.skipped.indexOf(name) >= 0;
     sv("rect", { x: node[0], y: node[1], width: w, height: h, rx: 9, fill: failed ? "var(--later-bg)" : live ? "var(--ink)" : "#fff", stroke: failed ? "var(--later)" : live ? "var(--ink)" : "#cfd6df", "stroke-width": 1.5 }, svg);
     sv("text", { x: node[0] + w / 2, y: node[1] + 23, "text-anchor": "middle", "font-size": 13, "font-weight": 600, fill: failed ? "var(--later)" : live ? "#fff" : "var(--muted)" }, svg, node[2] + (failed ? " \u2715" : ""));
-    if (failed || skipped) sv("text", { x: node[0] + w / 2, y: node[1] - 6, "text-anchor": "middle", "font-size": 11, fill: failed ? "var(--later)" : "var(--muted)" }, svg, failed ? "fails" : "does not run");
+    if (failed || skipped) sv("text", { x: node[0] + w / 2, y: node[1] - 6, "text-anchor": "middle", "font-size": 11, fill: failed ? "var(--later)" : "var(--muted)" }, svg, failed ? ((chosen.notes || {})[name] || "fails") : "does not run");
   }
   sv("text", { x: NODES.fallback[0] + w / 2, y: NODES.fallback[1] + h + 15, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, svg, "persistence: inputs late");
   sv("text", { x: NODES.rescue[0] + w / 2, y: NODES.rescue[1] + h + 15, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, svg, "persistence: a task failed");
   const buttons = clear($("cases"));
   for (const key in CASES) {
     const button = el("button", key === state.scenario ? { class: "on" } : {}, buttons, CASES[key].label);
-    button.addEventListener("click", () => { state.scenario = key; renderDag(); });
+    button.addEventListener("click", () => { hideTip(); state.scenario = key; renderDag(); });
   }
   const out = clear($("outcome"));
   el("b", {}, out, chosen.text[0] + " ");
   out.appendChild(document.createTextNode(chosen.text[1]));
   const real = clear($("realfallback")), days = D.days.map((d, i) => [d, i]).filter((pair) => usesFallback(pair[0]));
-  real.appendChild(document.createTextNode("The three paths are run on every push by the CI job \u201cairflow DAG in docker compose\u201d, on a synthetic archive. In the real test window, " + days.length + " of " + D.days.length + " delivery days had slots written by the fallback chain, slot by slot (the daily run above switches the whole day)" + (days.length ? ": " : ".")));
+  real.appendChild(document.createTextNode("The three paths are run in CI (pushes to main and pull requests) by the job \u201cairflow DAG in docker compose\u201d, on a synthetic archive. In the real test window of the backtest, " + days.length + " of " + D.days.length + " delivery days had slots written by the fallback chain, slot by slot (the daily run above switches the whole day)" + (days.length ? ": " : ".")));
   days.forEach((pair) => { const b = el("button", { style: "margin:2px 4px 2px 0;padding:2px 9px" }, real, dayLabel(pair[0].delivery_date).slice(4, -5)); b.addEventListener("click", () => { select(pair[1]); location.hash = "#gate"; }); });
 }
 
 function renderFlow() {
   const a = D.archive, flow = $("flow");
   const steps = [
-    ["Archive", "Append-only. Every row is stamped with the time it became known.", count(a.raw_forecast_rows) + " forecast rows, " + count(a.forecast_runs) + " runs, " + count(a.batches) + " batches", "sql/ingest/  schemas/raw.*.json", false],
+    ["Archive", "Append-only. Every row is stamped with the time it became known.", count(a.raw_forecast_rows) + " forecast rows, " + count(a.forecast_runs) + " validated runs, " + count(a.batches) + " batches", "sql/ingest/  schemas/raw.*.json", false],
     ["Validate", "Bad rows are quarantined; missing cells stop the run.", count(a.rejected_rows) + " rows quarantined", "sql/validate/  sql/checks/completeness_grid.sql", false],
     ["As-of join", "Two SQL functions: the only place that answers what a gate may see.", "read by training, backtest and the live forecast", "sql/tvf/asof_features.sql  sql/tvf/labels_asof.sql", true],
     ["Model", "LightGBM against climatology and persistence.", pct(headline("lightgbm")) + " against " + pct(headline("climatology")) + " and " + pct(headline("persistence")), "src/pvpit/model.py  src/pvpit/backtest.py", false],
@@ -599,13 +605,14 @@ function renderFlow() {
     el("div", { class: "count" }, box, step[2]); el("div", { class: "file" }, box, step[3]);
   });
   const foot = $("foot"), m = D.meta;
-  foot.appendChild(document.createTextNode("Limits: seven months of history, no winter in training; availability times before " + dm(ms(m.archive_live_since)) + " " + jst(ms(m.archive_live_since)).getUTCFullYear() + " are modelled, not observed. Personal project on public data, not a production system. "));
+  foot.appendChild(document.createTextNode("Limits: seven months of history, no full winter or annual cycle in training; availability times before " + dm(ms(m.archive_live_since)) + " " + jst(ms(m.archive_live_since)).getUTCFullYear() + " are modelled, not observed, and the revisions of that morning cannot be recovered. Personal project on public data, not a production system. "));
   foot.appendChild(document.createTextNode("Page generated " + dhm(ms(m.generated_at)) + " Japan time by "));
   el("code", {}, foot, "pvpit page");
   foot.appendChild(document.createTextNode(" from backtest run " + m.run_id + " (" + m.engine + "). All times on this page are Japan time."));
 }
 
 function select(index) {
+  hideTip();
   state.day = Math.min(D.days.length - 1, Math.max(0, index));
   $("daysel").value = String(state.day);
   $("now").textContent = "Delivery day: " + dayLabel(D.days[state.day].delivery_date);
@@ -618,13 +625,15 @@ function start() {
   picker.addEventListener("change", () => select(Number(picker.value)));
   $("prev").addEventListener("click", () => select(state.day - 1));
   $("next").addEventListener("click", () => select(state.day + 1));
+  $("worst").addEventListener("click", () => select(D.days.reduce((worst, day, i) => ((day.nmae.lightgbm || 0) > (D.days[worst].nmae.lightgbm || 0) ? i : worst), 0)));
   document.addEventListener("keydown", (event) => {
     if (event.target && (event.target.tagName === "SELECT" || event.target.tagName === "INPUT")) return;
     if (event.key === "ArrowLeft") select(state.day - 1);
     if (event.key === "ArrowRight") select(state.day + 1);
   });
   renderResult(); renderFlow();
-  // Open on a clear day with a full forecast: the easiest picture to read first.
+  // Open on the clearest day with a full forecast: the easiest picture to read first. It is chosen by
+  // realised output, so the "Worst day" button sits beside the picker.
   let best = 0, bestPeak = -1;
   D.days.forEach((day, i) => { if (usesFallback(day)) return; const top = Math.max.apply(null, day.slots.map((s) => s.actual_mw || 0)); if (top > bestPeak) { bestPeak = top; best = i; } });
   select(best);

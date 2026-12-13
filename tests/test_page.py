@@ -88,6 +88,8 @@ def test_the_gate_view_takes_known_actuals_from_the_label_function(engine: Engin
     assert (early["at_gate"], early["gate_mw"], early["final_mw"]) == (True, 2000.0, 3000.0), "revised after the gate"
     late = slots[_iso(jst(2026, 6, 9, 12))]
     assert (late["at_gate"], late["gate_mw"], late["final_mw"]) == (False, None, 3000.0)
+    # What is drawn for a slot the gate knew is the gate's version, never a later revision.
+    assert (early["shown_mw"], late["shown_mw"]) == (2000.0, 3000.0)
     assert view["persistence_age_hours"] == [24, 48], "the four morning slots have a 24 h old value"
 
 
@@ -157,6 +159,10 @@ def test_the_page_refuses_numbers_that_differ_from_the_report(archive: DuckDBEng
     tampered["overall_sun_up"][0]["nMAE_potential"] += 0.001
     with pytest.raises(RuntimeError, match="disagree"):
         page.collect(archive, tampered, sensitivity=None)
+    without_headline = json.loads(json.dumps(published))
+    without_headline["overall_sun_up"] = []
+    with pytest.raises(RuntimeError, match="headline"):
+        page.collect(archive, without_headline, sensitivity=None)
     with pytest.raises(RuntimeError, match="slices"):
         page.collect(archive, published, sensitivity={"slice_fingerprint": "another-set-of-slices"})
     # A test day whose actuals are not all published at the report time: say so, do not blame a revision.
@@ -165,6 +171,24 @@ def test_the_page_refuses_numbers_that_differ_from_the_report(archive: DuckDBEng
     unknown = {**published, "run_id": "day_ahead-not-in-this-warehouse"}
     with pytest.raises(RuntimeError, match="no predictions"):
         page.collect(archive, unknown, sensitivity=None)
+
+
+def test_the_page_refuses_a_run_with_missing_or_doubled_predictions(
+    archive: DuckDBEngine, published: dict[str, Any]
+) -> None:
+    stored = archive.query(
+        "SELECT model_name, slot_start FROM serving.prediction WHERE run_id = @run_id ORDER BY model_name, slot_start",
+        {"run_id": published["run_id"]},
+    )
+    stored["slot_start"] = pd.to_datetime(stored["slot_start"], utc=True)
+    days = [WINDOW[1] + timedelta(days=i) for i in range(6)]
+    page.check_coverage(stored, days)
+    with pytest.raises(RuntimeError, match="48"):
+        page.check_coverage(stored.drop(index=stored.index[0]), days)  # one midnight slot gone
+    with pytest.raises(RuntimeError, match="48"):
+        page.check_coverage(pd.concat([stored, stored.iloc[[5]]]), days)  # one slot twice
+    with pytest.raises(RuntimeError, match="48"):
+        page.check_coverage(stored[stored["model_name"] != "climatology"], days)  # a whole model gone
 
 
 def test_the_rendered_page_is_one_file_that_loads_nothing(
@@ -180,6 +204,11 @@ def test_the_rendered_page_is_one_file_that_loads_nothing(
     for loader in ("<script src", "<link", "@import", "url(http", "fetch(", "XMLHttpRequest", "<iframe", "<img"):
         assert loader not in html, f"{loader} would make the page depend on something outside the file"
     assert "innerHTML" not in html, "values are written as text, never parsed as markup"
+    # The string checks above are a tripwire. The browser enforces it: no load or connection is allowed at all.
+    policy = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)">', html)
+    assert policy is not None
+    assert "default-src 'none'" in policy.group(1)
+    assert "http" not in policy.group(1).replace("http-equiv", "")
     embedded = re.search(r'<script id="pvpit-data" type="application/json">(.*?)</script>', html, re.DOTALL)
     assert embedded is not None
     assert json.loads(embedded.group(1))["meta"]["run_id"] == published["run_id"]
@@ -202,7 +231,9 @@ TIME_COMPARISON = re.compile(
 
 def test_the_script_in_the_page_compares_no_time_with_the_gate() -> None:
     """The same rule as for SQL and Python: what a gate saw is asked of the as-of functions.
-    The script may place marks on a time axis; it may not sort them into before and after."""
+    The script may place marks on a time axis; it may not sort them into before and after.
+    This is a pattern check on the obvious spellings, a tripwire and not a proof: the script is
+    not executed here. What it draws is decided by the fields the tests above pin."""
     template = page.TEMPLATE.read_text(encoding="utf-8")
     script = template[template.rindex("<script>") :]
     assert TIME_COMPARISON.search("if (usable <= gate) fill = green;"), "the pattern must catch the obvious case"

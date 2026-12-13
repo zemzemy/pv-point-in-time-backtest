@@ -30,6 +30,7 @@ PLACEHOLDER = "__PVPIT_DATA__"
 # only: nothing is selected by it. A day-ahead gate is 14 h before delivery and the as-of
 # function ignores runs issued more than 30 h before the gate, so every run it can return is in view.
 DAYS_BEFORE_DELIVERY = 2
+SLOTS_PER_DAY = 48
 TOLERANCE = 1e-9
 
 
@@ -90,12 +91,16 @@ def _gate_view(
     for row in final.itertuples(index=False):
         version = at_gate.get(row.slot_start)
         known = version is not None
+        gate_mw = _number(version["solar_potential_mw"]) if version is not None else None
+        final_mw = _number(row.solar_potential_mw)
         actuals.append(
             {
                 "slot_start": _iso(row.slot_start),
                 "at_gate": known,
-                "gate_mw": _number(version["solar_potential_mw"]) if version is not None else None,
-                "final_mw": _number(row.solar_potential_mw),
+                "gate_mw": gate_mw,
+                "final_mw": final_mw,
+                # The value to draw: what the gate had for a slot it knew, today's value for the rest.
+                "shown_mw": gate_mw if known else final_mw,
                 "known_at": _iso(version["known_at"] if version is not None else row.known_at),
             }
         )
@@ -142,10 +147,10 @@ def _daily_nmae(
     scored = totals["slots"].unstack("model_name").reindex(days).fillna(0).astype("int64")
     expected = 2 * len(hours)
     for day, row in scored.iterrows():
-        if int(row.min()) != expected:
+        if any(int(count) != expected for count in row):
             raise RuntimeError(
-                f"delivery day {day}: actuals for {int(row.min())} of {expected} daylight slots are published "
-                "at the report time. The page needs every test day complete."
+                f"delivery day {day}: {sorted({int(count) for count in row})} scored daylight slots per model where "
+                f"{expected} are expected. Actuals for every test day must be published at the report time."
             )
     daily = (totals["abs_error_share_sum"] / totals["slots"]).unstack("model_name")
     by_model = totals.groupby("model_name").sum()
@@ -153,15 +158,39 @@ def _daily_nmae(
     return daily, {str(name): float(value) for name, value in overall.items()}
 
 
+def check_coverage(stored: pd.DataFrame, days: list[date]) -> None:
+    """Every model has exactly one stored prediction for each of the 48 slots of each test day."""
+    frame = stored[["model_name", "slot_start"]].reset_index(drop=True)
+    frame["delivery_date"] = (frame["slot_start"] + JST_OFFSET).dt.date
+    grouped = frame.groupby(["model_name", "delivery_date"])["slot_start"].agg(["size", "nunique"])
+    counted: dict[Any, dict[Any, Any]] = grouped.to_dict("index")
+    for name in report.MODELS:
+        for day in days:
+            found = counted.get((name, day), {"size": 0, "nunique": 0})
+            rows, slots = int(found["size"]), int(found["nunique"])
+            if rows != SLOTS_PER_DAY or slots != SLOTS_PER_DAY:
+                raise RuntimeError(
+                    f"delivery day {day}: {rows} stored predictions of {name} over {slots} slots, where exactly "
+                    f"{SLOTS_PER_DAY} are expected. This is not the complete run the report describes."
+                )
+
+
 def _check_against_report(overall: dict[str, float], walk: dict[str, Any]) -> None:
-    for row in walk["overall_sun_up"]:
-        name = str(row["model"])
+    """The headline number only: error over the daylight slots, per model. It catches a report and a
+    warehouse that have drifted apart (another run, revised actuals); it does not compare every metric."""
+    published = {str(row["model"]): float(row["nMAE_potential"]) for row in walk["overall_sun_up"]}
+    for name in report.MODELS:
+        if name not in published or name not in overall:
+            raise RuntimeError(
+                f"the report or the stored run has no headline error for {name}: nothing to check against"
+            )
+    for name, reported in published.items():
         if name not in overall:
             continue
-        if abs(overall[name] - float(row["nMAE_potential"])) > TOLERANCE:
+        if abs(overall[name] - reported) > TOLERANCE:
             raise RuntimeError(
                 f"the stored predictions of run {walk['run_id']} and the report disagree for {name}: "
-                f"{overall[name]:.6f} against {float(row['nMAE_potential']):.6f}. Actuals may have been revised "
+                f"{overall[name]:.6f} against {reported:.6f}. Actuals may have been revised "
                 "since the report was written: run the walk-forward backtest again, then render the page."
             )
 
@@ -207,6 +236,7 @@ def collect(
     predictions = {str(name): part.set_index("slot_start") for name, part in stored.groupby("model_name")}
     first, last = date.fromisoformat(walk["test_first"]), date.fromisoformat(walk["test_last"])
     test_days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+    check_coverage(stored, test_days)
     daily, overall = _daily_nmae(
         engine, run_id, [int(hour) for hour in walk["sun_up_hours_jst"]], test_days, report_time
     )
